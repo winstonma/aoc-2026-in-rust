@@ -28,7 +28,7 @@ fn main() {
         puzzle!(day04, "Printing Department"),
         puzzle!(day05, "Cafeteria"),
         puzzle!(day06, "Trash Compactor"),
-        // puzzle!(day07, "Bridge Repair"),
+        puzzle!(day07, "Laboratories"),
         // puzzle!(day08, "Resonant Collinearity"),
         // puzzle!(day09, "Disk Fragmenter"),
         // puzzle!(day10, "Hoof It"),
