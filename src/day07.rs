@@ -1,24 +1,20 @@
 use std::collections::{HashMap, HashSet};
+use grid::Grid;
 
-fn parse_grid(input: &str) -> Vec<Vec<char>> {
-    input.lines().map(|line| line.chars().collect()).collect()
+fn parse_grid(input: &str) -> Grid<char> {
+    let rows: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
+    let cols = rows.first().map(|r| r.len()).unwrap_or(0);
+    Grid::from_vec(rows.into_iter().flatten().collect(), cols)
 }
 
-fn find_start_position(grid: &[Vec<char>]) -> Option<(usize, usize)> {
-    for (row_idx, grid_row) in grid.iter().enumerate() {
-        for (col, &ch) in grid_row.iter().enumerate() {
-            if ch == 'S' {
-                return Some((row_idx, col));
-            }
-        }
-    }
-    None
+fn find_start_position(grid: &Grid<char>) -> Option<(usize, usize)> {
+    grid.indexed_iter()
+        .find(|(_, &ch)| ch == 'S')
+        .map(|((r, c), _)| (r, c))
 }
 
 pub fn part_one(input: &str) -> i64 {
     let grid = parse_grid(input);
-    let height = grid.len();
-    let width = if height > 0 { grid[0].len() } else { 0 };
 
     // Find the starting position 'S'
     let (start_row, start_col) = find_start_position(&grid).expect("Starting position 'S' not found");
@@ -32,12 +28,12 @@ pub fn part_one(input: &str) -> i64 {
 
         for (row, col) in active_beams {
             // If we're at the bottom of the grid, the beam exits
-            if row >= height - 1 {
+            if row >= grid.rows() - 1 {
                 continue;
             }
 
             let next_row = row + 1;
-            let current_char = grid[next_row][col];
+            let current_char = grid[(next_row, col)];
 
             match current_char {
                 '^' => {
@@ -50,7 +46,7 @@ pub fn part_one(input: &str) -> i64 {
                     }
 
                     // Add right beam if within bounds
-                    if col < width - 1 {
+                    if col < grid.cols() - 1 {
                         next_beams.push((next_row, col + 1));
                     }
                 }
@@ -62,11 +58,7 @@ pub fn part_one(input: &str) -> i64 {
         }
 
         // Remove duplicate positions to avoid counting the same position multiple times
-        let mut unique_beams = HashSet::new();
-        for beam in next_beams {
-            unique_beams.insert(beam);
-        }
-        active_beams = unique_beams.into_iter().collect();
+        active_beams = next_beams.into_iter().collect::<HashSet<_>>().into_iter().collect();
     }
 
     splits_count
@@ -74,8 +66,6 @@ pub fn part_one(input: &str) -> i64 {
 
 pub fn part_two(input: &str) -> i64 {
     let grid = parse_grid(input);
-    let height = grid.len();
-    let width = if height > 0 { grid[0].len() } else { 0 };
 
     // Find the starting position 'S'
     let (start_row, start_col) = find_start_position(&grid).expect("Starting position 'S' not found");
@@ -85,18 +75,18 @@ pub fn part_two(input: &str) -> i64 {
     let mut particles_at_pos = HashMap::new();
     particles_at_pos.insert((start_row, start_col), 1i64);
 
-    for _row in start_row..height - 1 {
+    for _row in start_row..grid.rows() - 1 {
         let mut next_particles = HashMap::<(usize, usize), i64>::new();
 
         for ((cur_row, cur_col), particle_count) in particles_at_pos {
             let next_row = cur_row + 1;
 
             // If we're at the bottom row, particles stop here
-            if next_row >= height {
+            if next_row >= grid.rows() {
                 continue;
             }
 
-            let current_char = grid[next_row][cur_col];
+            let current_char = grid[(next_row, cur_col)];
 
             match current_char {
                 '^' => {
@@ -107,7 +97,7 @@ pub fn part_two(input: &str) -> i64 {
                     }
 
                     // Add right beam if within bounds
-                    if cur_col < width - 1 {
+                    if cur_col < grid.cols() - 1 {
                         *next_particles.entry((next_row, cur_col + 1)).or_insert(0) += particle_count;
                     }
                 }

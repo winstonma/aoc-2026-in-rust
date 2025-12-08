@@ -5,8 +5,8 @@ fn parse_ranges(input: &str) -> Vec<(i64, i64)> {
         .split(',')
         .filter(|s| !s.is_empty())
         .filter_map(|range_str| {
-            range_str.split_once('-').map(|(start_str, end_str)| {
-                (start_str.trim().parse().unwrap(), end_str.trim().parse().unwrap())
+            range_str.split_once('-').and_then(|(start_str, end_str)| {
+                Some((start_str.trim().parse().ok()?, end_str.trim().parse().ok()?))
             })
         })
         .collect()
@@ -37,38 +37,13 @@ fn has_repeated_sequence(s: &str, min_repetitions: usize) -> bool {
     }
 
     // Try different sequence lengths from 1 to len/2
-    for seq_len in 1..=len/2 {
-        // Check if the string length is divisible by sequence length
-        if len % seq_len != 0 {
-            continue;
-        }
-
-        let num_repetitions = len / seq_len;
-
-        // If we don't have enough repetitions, skip this sequence length
-        if num_repetitions < min_repetitions {
-            continue;
-        }
-
-        let sequence = &s[..seq_len];
-
-        // Check if the entire string is made of this sequence repeated
-        let mut valid = true;
-        for i in 0..num_repetitions {
-            let start_idx = i * seq_len;
-            let end_idx = start_idx + seq_len;
-            if &s[start_idx..end_idx] != sequence {
-                valid = false;
-                break;
-            }
-        }
-
-        if valid {
-            return true;
-        }
-    }
-
-    false
+    (1..=len/2)
+        .filter(|&seq_len| len % seq_len == 0)
+        .filter(|&seq_len| len / seq_len >= min_repetitions)
+        .any(|seq_len| {
+            let sequence = &s[..seq_len];
+            s.as_bytes().chunks(seq_len).all(|chunk| chunk == sequence.as_bytes())
+        })
 }
 
 // Check if an ID is invalid (made of a sequence of digits repeated at least twice)

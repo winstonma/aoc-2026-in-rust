@@ -1,47 +1,37 @@
+use itertools::Itertools;
+
 /// Parses ranges from string input in format "start-end" per line
 /// Each line should contain two numbers separated by a hyphen
 fn parse_ranges(range_str: &str) -> Vec<(i64, i64)> {
     range_str
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let parts: Vec<&str> = line.split('-').collect();
-            let start = parts[0].trim().parse::<i64>().expect("Failed to parse start of range");
-            let end = parts[1].trim().parse::<i64>().expect("Failed to parse end of range");
-            (start, end)
+        .filter_map(|line| {
+            line.split_once('-').and_then(|(start_str, end_str)| {
+                Some((start_str.trim().parse().ok()?, end_str.trim().parse().ok()?))
+            })
         })
         .collect()
 }
 
 /// Merges overlapping ranges to improve efficiency of range lookups
 /// Takes unsorted ranges and returns sorted non-overlapping merged ranges
-fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+fn merge_ranges(ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     if ranges.is_empty() {
         return ranges;
     }
 
-    // Sort ranges by start point
-    ranges.sort_by_key(|&(start, _)| start);
-
-    let mut merged: Vec<(i64, i64)> = Vec::new();
-    let mut current_start = ranges[0].0;
-    let mut current_end = ranges[0].1;
-
-    for (start, end) in ranges.into_iter().skip(1) {
-        if start <= current_end + 1 {
-            // Overlapping or touching ranges, merge them
-            current_end = current_end.max(end);
-        } else {
-            // Non-overlapping range, add the previous one and start a new one
-            merged.push((current_start, current_end));
-            current_start = start;
-            current_end = end;
-        }
-    }
-
-    // Add the last range
-    merged.push((current_start, current_end));
-    merged
+    ranges
+        .into_iter()
+        .sorted_by_key(|&(start, _)| start)
+        .coalesce(|(start1, end1), (start2, end2)| {
+            if start2 <= end1 + 1 {
+                Ok((start1, end1.max(end2)))
+            } else {
+                Err(((start1, end1), (start2, end2)))
+            }
+        })
+        .collect()
 }
 
 /// Parses ingredient IDs from string input, one ID per line

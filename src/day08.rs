@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use itertools::Itertools;
 
 #[derive(Debug, Clone, Copy)]
 struct Point {
@@ -53,14 +53,13 @@ impl UnionFind {
     }
 
     fn get_component_sizes(&mut self) -> Vec<usize> {
-        let mut component_map: HashMap<usize, usize> = HashMap::new();
-        for i in 0..self.parent.len() {
-            let root = self.find(i);  // Path compression happens here
-            *component_map.entry(root).or_insert(0) += 1;
-        }
-        let mut sizes: Vec<usize> = component_map.values().cloned().collect();
-        sizes.sort_by(|a, b| b.cmp(a)); // Sort in descending order
-        sizes
+        (0..self.parent.len())
+            .map(|i| self.find(i))
+            .counts()
+            .values()
+            .cloned()
+            .sorted_by(|a, b| b.cmp(a))
+            .collect()
     }
 }
 
@@ -83,16 +82,14 @@ fn parse_points(input: &str) -> Vec<Point> {
 }
 
 fn calculate_distances(points: &[Point]) -> Vec<(i64, usize, usize)> {
-    let mut distances: Vec<(i64, usize, usize)> = Vec::new();
-    for i in 0..points.len() {
-        for j in (i + 1)..points.len() {
+    (0..points.len())
+        .tuple_combinations()
+        .map(|(i, j)| {
             let dist_sq = points[i].distance_squared(&points[j]);
-            distances.push((dist_sq, i, j));
-        }
-    }
-    // Sort by distance (ascending)
-    distances.sort_by(|a, b| a.0.cmp(&b.0));
-    distances
+            (dist_sq, i, j)
+        })
+        .sorted_by_key(|&(dist, _, _)| dist)
+        .collect()
 }
 
 // Connects junction boxes up to a specified number of attempts

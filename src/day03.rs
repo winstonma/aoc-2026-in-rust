@@ -1,21 +1,18 @@
+use itertools::Itertools;
+
 pub fn part_one(input: &str) -> i64 {
     input
         .lines()
         .map(|line| {
-            let chars: Vec<u8> = line.bytes().collect();
-            let mut max_joltage = 0;
-
-            // Try all possible pairs of batteries in the bank
-            for i in 0..chars.len() {
-                for j in (i + 1)..chars.len() {
-                    let digit1 = (chars[i] - b'0') as i64;
-                    let digit2 = (chars[j] - b'0') as i64;
-                    let joltage = digit1 * 10 + digit2;
-                    max_joltage = max_joltage.max(joltage);
-                }
-            }
-
-            max_joltage
+            line.bytes()
+                .combinations(2)
+                .map(|pair| {
+                    let digit1 = (pair[0] - b'0') as i64;
+                    let digit2 = (pair[1] - b'0') as i64;
+                    digit1 * 10 + digit2
+                })
+                .max()
+                .unwrap_or(0)
         })
         .sum()
 }

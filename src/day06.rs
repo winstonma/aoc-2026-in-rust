@@ -6,6 +6,8 @@ fn get_padded_lines(lines: &[&str]) -> Vec<String> {
         .collect()
 }
 
+use itertools::Itertools;
+
 // Helper function to find separator columns (vertical columns of spaces)
 fn find_separators(padded_lines: &[String]) -> Vec<(usize, usize)> {
     if padded_lines.is_empty() {
@@ -13,38 +15,37 @@ fn find_separators(padded_lines: &[String]) -> Vec<(usize, usize)> {
     }
 
     let max_len = padded_lines[0].len();
-    let mut separators = Vec::new();
 
-    for col_idx in 0..max_len {
-        let is_separator = padded_lines.iter().all(|line| {
-            line.chars().nth(col_idx).unwrap_or(' ') == ' '
-        });
-        if is_separator {
-            separators.push(col_idx);
-        }
+    let separators: Vec<_> = (0..max_len)
+        .filter(|&col_idx| {
+            padded_lines.iter().all(|line| {
+                line.chars().nth(col_idx).unwrap_or(' ') == ' '
+            })
+        })
+        .collect();
+
+    if separators.is_empty() {
+        return vec![];
     }
 
-    // Group consecutive separator positions into separator ranges
-    let mut separator_ranges = Vec::new();
-    if !separators.is_empty() {
-        let mut current_start = separators[0];
-        let mut current_end = separators[0];
-
-        for &pos in separators.iter().skip(1) {
-            if pos == current_end + 1 {
-                // Consecutive separator
-                current_end = pos;
+    separators
+        .into_iter()
+        .coalesce(|start, end| {
+            if end == start + 1 {
+                Ok(end)
             } else {
-                // New separator range
-                separator_ranges.push((current_start, current_end));
-                current_start = pos;
-                current_end = pos;
+                Err((start, end))
             }
-        }
-        separator_ranges.push((current_start, current_end));
-    }
-
-    separator_ranges
+        })
+        .map(|pos| (pos, pos))
+        .coalesce(|(start1, end1), (start2, end2)| {
+            if start2 == end1 + 1 {
+                Ok((start1, end2))
+            } else {
+                Err(((start1, end1), (start2, end2)))
+            }
+        })
+        .collect()
 }
 
 // Helper function to get content column ranges based on separator positions

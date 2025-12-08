@@ -15,6 +15,8 @@ strip = true        # Strip symbols from binary
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+itertools = "0.14"
+grid = "0.15"
 
 [lib]
 name = "aoc"

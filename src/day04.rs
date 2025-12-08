@@ -1,3 +1,5 @@
+use grid::Grid;
+
 // Directions for 8 adjacent positions
 const DIRECTIONS: [(i32, i32); 8] = [
     (-1, -1), (-1, 0), (-1, 1),
@@ -6,107 +8,73 @@ const DIRECTIONS: [(i32, i32); 8] = [
 ];
 
 /// Count adjacent paper rolls for a given position
-fn count_adjacent_rolls(grid: &[Vec<char>], r: usize, c: usize) -> u32 {
-    let rows = grid.len();
-    if rows == 0 {
-        return 0;
-    }
-    let cols = grid[0].len();
+fn count_adjacent_rolls(grid: &Grid<char>, row: usize, col: usize) -> u32 {
+    DIRECTIONS.iter()
+        .filter_map(|(dr, dc)| {
+            let new_r = row as i32 + dr;
+            let new_c = col as i32 + dc;
 
-    let mut count = 0;
-
-    for (dr, dc) in DIRECTIONS.iter() {
-        let new_r = r as i32 + dr;
-        let new_c = c as i32 + dc;
-
-        // Check if the adjacent position is within bounds
-        if new_r >= 0 && new_r < rows as i32 && new_c >= 0 && new_c < cols as i32 {
-            let adj_r = new_r as usize;
-            let adj_c = new_c as usize;
-            if grid[adj_r][adj_c] == '@' {
-                count += 1;
+            if new_r >= 0 && new_r < grid.rows() as i32 && new_c >= 0 && new_c < grid.cols() as i32 {
+                grid.get(new_r as usize, new_c as usize)
+            } else {
+                None
             }
-        }
-    }
-
-    count
+        })
+        .filter(|&&ch| ch == '@')
+        .count() as u32
 }
 
 pub fn part_one(input: &str) -> i64 {
-    let grid: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
-    let rows = grid.len();
-    if rows == 0 {
+    let rows: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
+    if rows.is_empty() {
         return 0;
     }
-    let cols = grid[0].len();
 
-    let mut accessible_count = 0;
+    let cols = rows[0].len();
+    let grid = Grid::from_vec(rows.into_iter().flatten().collect(), cols);
 
-    for r in 0..rows {
-        for c in 0..cols {
-            // Check if current position has a paper roll
-            if grid[r][c] == '@' {
-                // Count adjacent paper rolls
-                let adjacent_count = count_adjacent_rolls(&grid, r, c);
-
-                // If fewer than 4 adjacent rolls, this roll is accessible
-                if adjacent_count < 4 {
-                    accessible_count += 1;
-                }
-            }
-        }
-    }
-
-    accessible_count
+    grid.indexed_iter()
+        .filter(|&((r, c), &ch)| ch == '@' && count_adjacent_rolls(&grid, r, c) < 4)
+        .count() as i64
 }
 
 pub fn part_two(input: &str) -> i64 {
-    // Parse the input grid
-    let mut grid: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
-    let rows = grid.len();
-    if rows == 0 {
+    let rows: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
+    if rows.is_empty() {
         return 0;
     }
-    let cols = grid[0].len();
+    let cols = rows[0].len();
 
-    // Create a grid to store adjacent counts for each position
-    let mut adjacent_counts = vec![vec![0u32; cols]; rows];
+    let mut grid = Grid::from_vec(rows.into_iter().flatten().collect(), cols);
+    let mut adjacent_counts = Grid::init(grid.rows(), grid.cols(), 0u32);
 
     // Initialize adjacent counts for all positions
-    for r in 0..rows {
-        for c in 0..cols {
-            if grid[r][c] == '@' {
-                adjacent_counts[r][c] = count_adjacent_rolls(&grid, r, c);
+    for r in 0..grid.rows() {
+        for c in 0..grid.cols() {
+            if grid[(r, c)] == '@' {
+                adjacent_counts[(r, c)] = count_adjacent_rolls(&grid, r, c);
             }
         }
     }
 
     // Queue of positions that can be removed
-    let mut to_remove = Vec::new();
-
-    // Find initial positions that can be removed
-    for r in 0..rows {
-        for c in 0..cols {
-            if grid[r][c] == '@' && adjacent_counts[r][c] < 4 {
-                to_remove.push((r, c));
-            }
-        }
-    }
+    let mut to_remove: Vec<(usize, usize)> = grid.indexed_iter()
+        .filter(|&((r, c), &ch)| ch == '@' && adjacent_counts[(r, c)] < 4)
+        .map(|((r, c), _)| (r, c))
+        .collect();
 
     let mut total_removed = 0i64;
-
-    // Process the queue until it's empty
     let mut idx = 0;
+
     while idx < to_remove.len() {
         let (r, c) = to_remove[idx];
         idx += 1;
 
-        if grid[r][c] == '.' {
-            continue; // Already removed
+        if grid[(r, c)] == '.' {
+            continue;
         }
 
-        // Remove the roll
-        grid[r][c] = '.';
+        grid[(r, c)] = '.';
         total_removed += 1;
 
         // Update adjacent counts for neighboring cells
@@ -114,20 +82,15 @@ pub fn part_two(input: &str) -> i64 {
             let new_r = r as i32 + dr;
             let new_c = c as i32 + dc;
 
-            // Check if the adjacent position is within bounds
-            if new_r >= 0 && new_r < rows as i32 && new_c >= 0 && new_c < cols as i32 {
+            if new_r >= 0 && new_r < grid.rows() as i32 && new_c >= 0 && new_c < grid.cols() as i32 {
                 let adj_r = new_r as usize;
                 let adj_c = new_c as usize;
 
-                if grid[adj_r][adj_c] == '@' {
-                    // Decrement the count since we removed a neighboring roll
-                    if adjacent_counts[adj_r][adj_c] > 0 {
-                        adjacent_counts[adj_r][adj_c] -= 1;
+                if grid[(adj_r, adj_c)] == '@' && adjacent_counts[(adj_r, adj_c)] > 0 {
+                    adjacent_counts[(adj_r, adj_c)] -= 1;
 
-                        // If the count is now below 4, this position can be removed
-                        if adjacent_counts[adj_r][adj_c] < 4 {
-                            to_remove.push((adj_r, adj_c));
-                        }
+                    if adjacent_counts[(adj_r, adj_c)] < 4 {
+                        to_remove.push((adj_r, adj_c));
                     }
                 }
             }
