@@ -1,239 +1,157 @@
-// Helper function to get the padded line grid
-fn get_padded_lines(lines: &[&str]) -> Vec<String> {
-    let max_len = lines.iter().map(|line| line.len()).max().unwrap_or(0);
-    lines.iter()
-        .map(|line| format!("{:<width$}", line, width = max_len))
-        .collect()
+struct Grid<'a> {
+    lines: Vec<&'a [u8]>,
+    width: usize,
+    height: usize,
 }
 
-use itertools::Itertools;
-
-// Helper function to find separator columns (vertical columns of spaces)
-fn find_separators(padded_lines: &[String]) -> Vec<(usize, usize)> {
-    if padded_lines.is_empty() {
-        return vec![];
+impl<'a> Grid<'a> {
+    fn new(input: &'a str) -> Self {
+        let lines: Vec<&[u8]> = input.lines().map(|l| l.as_bytes()).collect();
+        let width = lines.iter().map(|l| l.len()).max().unwrap_or(0);
+        let height = lines.len();
+        Self { lines, width, height }
     }
 
-    let max_len = padded_lines[0].len();
-
-    let separators: Vec<_> = (0..max_len)
-        .filter(|&col_idx| {
-            padded_lines.iter().all(|line| {
-                line.chars().nth(col_idx).unwrap_or(' ') == ' '
-            })
-        })
-        .collect();
-
-    if separators.is_empty() {
-        return vec![];
-    }
-
-    separators
-        .into_iter()
-        .coalesce(|start, end| {
-            if end == start + 1 {
-                Ok(end)
-            } else {
-                Err((start, end))
-            }
-        })
-        .map(|pos| (pos, pos))
-        .coalesce(|(start1, end1), (start2, end2)| {
-            if start2 == end1 + 1 {
-                Ok((start1, end2))
-            } else {
-                Err(((start1, end1), (start2, end2)))
-            }
-        })
-        .collect()
-}
-
-// Helper function to get content column ranges based on separator positions
-fn get_content_ranges(max_len: usize, separator_ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut content_ranges = Vec::new();
-
-    if separator_ranges.is_empty() {
-        // No separators found, entire width is one column
-        content_ranges.push((0, max_len));
-    } else {
-        // Build columns based on separators
-        let mut pos = 0;
-
-        for (sep_start, sep_end) in separator_ranges {
-            if pos < *sep_start {
-                // There's content between previous separator and this one
-                content_ranges.push((pos, *sep_start));
-            }
-            pos = *sep_end + 1; // Move past this separator
+    // Identifies ranges of columns that contain content (problems)
+    // Returns a vector of (start_col_inclusive, end_col_exclusive)
+    fn get_problem_ranges(&self) -> Vec<(usize, usize)> {
+        if self.width == 0 {
+            return vec![];
         }
 
-        // Handle content after the last separator
-        if pos < max_len {
-            content_ranges.push((pos, max_len));
+        let mut col_has_content = vec![false; self.width];
+
+        // Single pass to mark columns that have non-space characters
+        for line in &self.lines {
+            for (i, &b) in line.iter().enumerate() {
+                if b != b' ' {
+                    col_has_content[i] = true;
+                }
+            }
         }
+
+        let mut ranges = Vec::new();
+        let mut col = 0;
+        while col < self.width {
+            // Skip empty columns
+            if !col_has_content[col] {
+                col += 1;
+                continue;
+            }
+
+            // Found start of a block
+            let start = col;
+            while col < self.width && col_has_content[col] {
+                col += 1;
+            }
+            ranges.push((start, col));
+        }
+        ranges
     }
 
-    content_ranges
+    // Helper to extract the operator for a specific column range (from the last line)
+    fn get_operator(&self, start: usize, end: usize) -> u8 {
+        if self.height == 0 {
+            return b'+';
+        }
+        let last_line = self.lines[self.height - 1];
+
+        // Scan the range in the last line for an operator
+        for c in start..end {
+            if c < last_line.len() {
+                let b = last_line[c];
+                if b == b'+' || b == b'*' {
+                    return b;
+                }
+            }
+        }
+        b'+' // Default fallback
+    }
 }
 
 pub fn part_one(input: &str) -> i64 {
-    let lines: Vec<&str> = input.lines().collect();
-    if lines.is_empty() {
-        return 0;
-    }
+    let grid = Grid::new(input);
+    if grid.height < 2 { return 0; }
 
-    // Pad all lines to the same length with spaces
-    let padded_lines = get_padded_lines(&lines);
-    let max_len = padded_lines[0].len();
-
-    // Find separator columns and content ranges
-    let separator_ranges = find_separators(&padded_lines);
-    let content_ranges = get_content_ranges(max_len, &separator_ranges);
-
-    // Now process each number column
+    let ranges = grid.get_problem_ranges();
     let mut total = 0;
 
-    for (start, end) in &content_ranges {
-        // Extract this column from each line
-        let column_lines: Vec<String> = padded_lines.iter()
-            .map(|line| {
-                let chars: Vec<char> = line.chars().collect();
-                chars[*start..*end].iter().collect()
-            })
-            .collect();
-
-        // Last line should be the operator line
-        if column_lines.len() < 2 {
-            continue;
-        }
-
-        let operator_line = column_lines.last().unwrap();
+    for (start, end) in ranges {
         let mut numbers = Vec::new();
 
-        // Parse all lines except the last one as numbers
-        for j in 0..column_lines.len() - 1 {
-            let num_str = column_lines[j].trim();
-            if !num_str.is_empty() {
-                if let Ok(num) = num_str.parse::<i64>() {
+        // Process rows in this column block (excluding operator row)
+        for row in 0..grid.height - 1 {
+            let line = grid.lines[row];
+
+            // Extract text slice for this range safely
+            let line_len = line.len();
+            if start < line_len {
+                let effective_end = std::cmp::min(end, line_len);
+                let slice = &line[start..effective_end];
+
+                // Parse the slice as a string
+                // We assume ASCII input, so from_utf8_lossy is effectively free/safe
+                let s = String::from_utf8_lossy(slice);
+                if let Ok(num) = s.trim().parse::<i64>() {
                     numbers.push(num);
                 }
             }
         }
 
-        // Extract the operator from the operator line
-        let mut operator = '+';
-        for ch in operator_line.chars() {
-            if ch == '+' || ch == '*' {
-                operator = ch;
-                break;
+        let operator = grid.get_operator(start, end);
+        if !numbers.is_empty() {
+            match operator {
+                b'+' => total += numbers.iter().sum::<i64>(),
+                b'*' => total += numbers.iter().product::<i64>(),
+                _ => {},
             }
         }
-
-        // Calculate the result for this problem
-        let result = if !numbers.is_empty() {
-            match operator {
-                '+' => numbers.iter().sum(),
-                '*' => numbers.iter().product(),
-                _ => 0,
-            }
-        } else {
-            0
-        };
-
-        total += result;
     }
 
     total
 }
 
 pub fn part_two(input: &str) -> i64 {
-    let lines: Vec<&str> = input.lines().collect();
-    if lines.is_empty() {
-        return 0;
-    }
+    let grid = Grid::new(input);
+    if grid.height < 2 { return 0; }
 
-    // Pad all lines to the same length with spaces
-    let padded_lines = get_padded_lines(&lines);
-    let max_len = padded_lines[0].len();
-
-    // Find separator columns and problem ranges
-    let separator_ranges = find_separators(&padded_lines);
-    let problem_ranges = get_content_ranges(max_len, &separator_ranges);
-
-    // For each problem range, collect all digits by their column position
+    let ranges = grid.get_problem_ranges();
     let mut total = 0;
 
-    for (range_start, range_end) in &problem_ranges {
-        // Map column positions to digits that appear there
-        let mut col_digits: Vec<Vec<char>> = vec![Vec::new(); max_len];
-
-        // Process each number row to extract digits and their positions
-        for row_idx in 0..(padded_lines.len() - 1) { // All rows except the operator row
-            let line = &padded_lines[row_idx];
-            let chars: Vec<char> = line.chars().collect();
-
-            // Find all numbers in this row
-            let mut i = 0;
-            while i < chars.len() {
-                if chars[i].is_ascii_digit() {
-                    // Extract the full number
-                    let num_start = i;
-                    while i < chars.len() && chars[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    let num_end = i;
-
-                    let num_str: String = chars[num_start..num_end].iter().collect();
-
-                    // Map each digit of this number to its column position
-                    for (j, digit_char) in num_str.chars().enumerate() {
-                        let col_pos = num_start + j;
-                        if col_pos < col_digits.len() {
-                            col_digits[col_pos].push(digit_char);
-                        }
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-        }
-
-        // Extract the operators for this problem range (from operator row)
-        let operator_line = &padded_lines[padded_lines.len() - 1]; // Last line
-        let op_chars: Vec<char> = operator_line.chars().collect();
-
-        // Build numbers from digits in the range
+    for (start, end) in ranges {
         let mut numbers = Vec::new();
-        for col in *range_start..*range_end {
-            if col < col_digits.len() && !col_digits[col].is_empty() {
-                let num_str: String = col_digits[col].iter().collect();
-                if let Ok(num) = num_str.parse::<i64>() {
-                    numbers.push(num);
+
+        // Iterate through columns in this problem range
+        for col in start..end {
+            let mut num_val: i64 = 0;
+            let mut has_digits = false;
+
+            // Scan down the rows for this specific column
+            for row in 0..grid.height - 1 {
+                let line = grid.lines[row];
+                if col < line.len() {
+                    let b = line[col];
+                    if b.is_ascii_digit() {
+                        // Accumulate digits: '1', '2' -> 1 * 10 + 2 = 12
+                        num_val = num_val * 10 + (b - b'0') as i64;
+                        has_digits = true;
+                    }
                 }
             }
-        }
 
-        // Find operator for this range
-        let mut operator = '+';
-        for col in *range_start..*range_end {
-            if col < op_chars.len() && (op_chars[col] == '+' || op_chars[col] == '*') {
-                operator = op_chars[col];
-                break;
+            if has_digits {
+                numbers.push(num_val);
             }
         }
 
-        // Calculate the result for this problem
-        let result = if !numbers.is_empty() {
+        let operator = grid.get_operator(start, end);
+        if !numbers.is_empty() {
             match operator {
-                '+' => numbers.iter().sum(),
-                '*' => numbers.iter().product(),
-                _ => 0,
+                b'+' => total += numbers.iter().sum::<i64>(),
+                b'*' => total += numbers.iter().product::<i64>(),
+                _ => {},
             }
-        } else {
-            0
-        };
-
-        total += result;
+        }
     }
 
     total
