@@ -1,4 +1,5 @@
 use itertools::Itertools;
+use std::collections::BinaryHeap;
 
 #[derive(Debug, Clone, Copy)]
 struct Point {
@@ -81,95 +82,149 @@ fn parse_points(input: &str) -> Vec<Point> {
         .collect()
 }
 
-fn calculate_distances(points: &[Point]) -> Vec<(i64, usize, usize)> {
-    (0..points.len())
-        .tuple_combinations()
-        .map(|(i, j)| {
-            let dist_sq = points[i].distance_squared(&points[j]);
-            (dist_sq, i, j)
-        })
-        .sorted_by_key(|&(dist, _, _)| dist)
-        .collect()
-}
+// Optimization for Part 1: Get only the k smallest edges without sorting all N^2 edges
+// We use a Max-Heap of size k to maintain the smallest k edges seen so far.
+fn get_k_smallest_edges(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> {
+    // Heap stores (dist, i, j). We want a MaxHeap so we can pop the largest of the "smallest k".
+    let mut heap = BinaryHeap::with_capacity(k + 1);
+    let n = points.len();
 
-// Connects junction boxes up to a specified number of attempts
-fn connect_junction_boxes_with_attempts(
-    points: &[Point],
-    distances: &[(i64, usize, usize)],
-    max_attempts: usize,
-) -> UnionFind {
-    let mut uf = UnionFind::new(points.len());
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let dist = points[i].distance_squared(&points[j]);
 
-    for &(_dist_sq, i, j) in distances.iter().take(max_attempts) {
-        let root_i = uf.find(i);
-        let root_j = uf.find(j);
-        if root_i != root_j {
-            uf.union(i, j);
-        }
-    }
-
-    uf
-}
-
-// Connects junction boxes until all are in one circuit
-fn connect_all_junction_boxes(points: &[Point], distances: &[(i64, usize, usize)]) -> Option<(i64, i64)> {
-    let mut uf = UnionFind::new(points.len());
-    let mut successful_unions = 0;
-
-    for &(_dist_sq, i, j) in distances.iter() {
-        let root_i = uf.find(i);
-        let root_j = uf.find(j);
-
-        if root_i != root_j {
-            uf.union(i, j);
-            successful_unions += 1;
-
-            // When we've successfully joined (n-1) components, we have 1 component total
-            if successful_unions == points.len() - 1 {
-                // This was the final connection that joined all components
-                // Return the X coordinates of these two points
-                return Some((points[i].x, points[j].x));
+            if heap.len() < k {
+                heap.push((dist, i, j));
+            } else {
+                // Peek at the largest distance in our current selection
+                if let Some(&(max_dist, _, _)) = heap.peek() {
+                    if dist < max_dist {
+                        heap.pop();
+                        heap.push((dist, i, j));
+                    }
+                }
             }
         }
     }
 
-    // If we get here, all points were already connected (shouldn't happen in normal cases)
-    None
+    // Convert to vector and sort by distance (and indices for stability)
+    let mut edges = heap.into_vec();
+    // Sort logic: Distance asc, then i asc, then j asc
+    edges.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then(a.2.cmp(&b.2))
+    });
+
+    edges
+}
+
+// Optimization for Part 2: Use Prim's Algorithm to find MST in O(V^2) instead of O(V^2 log V)
+// Returns the endpoints of the "last" edge that would complete the graph in a Kruskal's run.
+// This corresponds to the edge in the MST with the maximum weight (and largest indices tie-break).
+fn solve_part_two_prim(points: &[Point]) -> i64 {
+    let n = points.len();
+    if n < 2 { return 1; }
+
+    // Prim's Algorithm state
+    let mut min_dists = vec![i64::MAX; n];
+    let mut parent = vec![0; n];
+    let mut visited = vec![false; n];
+    let mut mst_edges = Vec::with_capacity(n - 1);
+
+    // Start at node 0
+    min_dists[0] = 0;
+
+    for _ in 0..n {
+        // Find unvisited node with smallest distance to the tree
+        // Linear scan is O(N), total O(N^2) which is optimal for dense graphs
+        let mut u = usize::MAX;
+        let mut current_min_dist = i64::MAX;
+
+        for i in 0..n {
+            if !visited[i] && min_dists[i] < current_min_dist {
+                current_min_dist = min_dists[i];
+                u = i;
+            }
+        }
+
+        if u == usize::MAX {
+            break; // All reachable nodes visited
+        }
+
+        visited[u] = true;
+
+        // If not root, add the edge (parent[u], u) to our MST list
+        if u != 0 {
+            // Ensure tuple is (min, max) for consistent sorting later
+            let (p1, p2) = if parent[u] < u { (parent[u], u) } else { (u, parent[u]) };
+            mst_edges.push((current_min_dist, p1, p2));
+        }
+
+        // Update neighbors
+        for v in 0..n {
+            if !visited[v] {
+                let d = points[u].distance_squared(&points[v]);
+                if d < min_dists[v] {
+                    min_dists[v] = d;
+                    parent[v] = u;
+                }
+            }
+        }
+    }
+
+    // To replicate Kruskal's "last edge added" behavior exactly:
+    // Sort the N-1 MST edges and pick the last one.
+    // Kruskal's processes edges in order. The edge that finally connects the components
+    // is the largest edge in the MST. If there are ties, it's the one appearing last in sort order.
+    if let Some((_, i, j)) = mst_edges.iter().max_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then(a.2.cmp(&b.2))
+    }) {
+        points[*i].x * points[*j].x
+    } else {
+        1
+    }
 }
 
 pub fn part_one(input: &str) -> i64 {
     let points = parse_points(input);
-    let distances = calculate_distances(&points);
 
-    // For the actual problem: make 1000 attempts to connect closest pairs
-    // For the example (20 points): make 10 attempts to replicate the example process
+    // Original logic: "For the actual problem: make 1000 attempts... For the example (20 points): make 10"
     let attempts = if points.len() == 20 { 10 } else { 1000 };
 
-    let mut uf = connect_junction_boxes_with_attempts(&points, &distances, attempts);
+    // Optimized: Only finding top K edges
+    let edges = get_k_smallest_edges(&points, attempts);
+
+    let mut uf = UnionFind::new(points.len());
+    for &(_dist, i, j) in &edges {
+        // Note: The loop count is implicitly capped by `edges.len()` which is `attempts`.
+        // The original code checked find(i) != find(j) inside the loop.
+        let root_i = uf.find(i);
+        let root_j = uf.find(j);
+        if root_i != root_j {
+            uf.union(i, j);
+        }
+    }
+
     let sizes = uf.get_component_sizes();
 
-    // Get the three largest circuit sizes and multiply them
-    let result = if sizes.len() >= 3 {
+    if sizes.len() >= 3 {
         sizes[0] as i64 * sizes[1] as i64 * sizes[2] as i64
     } else if sizes.len() == 2 {
         sizes[0] as i64 * sizes[1] as i64
     } else if sizes.len() == 1 {
         sizes[0] as i64
     } else {
-        1 // fallback case
-    };
-
-    result
+        1
+    }
 }
 
 pub fn part_two(input: &str) -> i64 {
     let points = parse_points(input);
-    let distances = calculate_distances(&points);
-
-    match connect_all_junction_boxes(&points, &distances) {
-        Some((x1, x2)) => x1 * x2,
-        None => 1, // fallback
-    }
+    // Optimized: Use Prim's algorithm to compute MST directly without sorting O(N^2) edges.
+    solve_part_two_prim(&points)
 }
 
 #[cfg(test)]
