@@ -16,7 +16,8 @@ strip = true        # Strip symbols from binary
 
 [dependencies]
 itertools = "0.14"
-grid = "0.15"
+grid = "1.0.0"
+num-integer = "0.1.46"
 
 [lib]
 name = "aoc"
