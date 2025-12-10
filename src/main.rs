@@ -31,7 +31,7 @@ fn main() {
         puzzle!(day07, "Laboratories"),
         puzzle!(day08, "Playground"),
         puzzle!(day09, "Movie Theater"),
-        // puzzle!(day10, "Hoof It"),
+        puzzle!(day10, "Factory"),
         // puzzle!(day11, "Plutonian Pebbles"),
         // puzzle!(day12, "Garden Groups"),
     ];
