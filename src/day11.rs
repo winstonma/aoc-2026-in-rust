@@ -105,30 +105,6 @@ fn parse_graph(input: &str) -> (Vec<Vec<usize>>, HashMap<String, usize>) {
     (adjacency_list, node_name_to_id)
 }
 
-/// Solve Part 1: Count the number of paths from "you" to "out" in the graph.
-///
-/// # Arguments
-/// * `input` - String slice containing the graph representation
-///
-/// # Returns
-/// Number of unique paths from "you" to "out"
-pub fn part_one(input: &str) -> i64 {
-    let (graph, node_name_to_id) = parse_graph(input);
-
-    let start_node_id = match node_name_to_id.get("you") {
-        Some(&id) => id,
-        None => return 0, // Keeping this for compatibility with existing tests
-    };
-    let end_node_id = match node_name_to_id.get("out") {
-        Some(&id) => id,
-        None => return 0, // Keeping this for compatibility with existing tests
-    };
-
-    // Use memoized DFS to efficiently count all paths
-    let mut memo = PathMemo::new();
-    count_paths_memo(&graph, start_node_id, end_node_id, &mut memo)
-}
-
 /// Calculate the total number of paths for a sequence of nodes by multiplying
 /// the path counts between consecutive nodes in the sequence.
 ///
@@ -160,6 +136,30 @@ fn calculate_path_sequence(
     }
 
     total_paths
+}
+
+/// Solve Part 1: Count the number of paths from "you" to "out" in the graph.
+///
+/// # Arguments
+/// * `input` - String slice containing the graph representation
+///
+/// # Returns
+/// Number of unique paths from "you" to "out"
+pub fn part_one(input: &str) -> i64 {
+    let (graph, node_name_to_id) = parse_graph(input);
+
+    let start_node_id = match node_name_to_id.get("you") {
+        Some(&id) => id,
+        None => return 0, // Keeping this for compatibility with existing tests
+    };
+    let end_node_id = match node_name_to_id.get("out") {
+        Some(&id) => id,
+        None => return 0, // Keeping this for compatibility with existing tests
+    };
+
+    // Use memoized DFS to efficiently count all paths
+    let mut memo = PathMemo::new();
+    count_paths_memo(&graph, start_node_id, end_node_id, &mut memo)
 }
 
 /// Solve Part 2: Count the number of paths from "svr" to "out" that visit both "dac" and "fft",
