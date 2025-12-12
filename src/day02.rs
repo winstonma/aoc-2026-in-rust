@@ -1,5 +1,5 @@
 use itertools::Itertools;
-use num_integer::gcd;
+use num_integer::{gcd, div_ceil, div_floor};
 use std::cmp::{max, min};
 
 // Parse ranges from the input string
@@ -116,14 +116,14 @@ fn sum_generated_numbers(
     // Calculate the minimum base value that would generate a number >= range_start
     // We need: base * multiplier >= range_start
     // So: base >= range_start / multiplier
-    // Using ceiling division: ceil(a/b) = (a + b - 1) / b
-    let min_required_base = (range_start_i128 + multiplier - 1) / multiplier;
+    // Using ceiling division from num-integer
+    let min_required_base = div_ceil(range_start_i128, multiplier);
 
     // Calculate the maximum base value that would generate a number <= range_end
     // We need: base * multiplier <= range_end
     // So: base <= range_end / multiplier
-    // Using floor division (truncating division in Rust)
-    let max_required_base = range_end_i128 / multiplier;
+    // Using floor division from num-integer
+    let max_required_base = div_floor(range_end_i128, multiplier);
 
     // Intersect the valid base range with the required base range
     let actual_min_base = max(min_base_value, min_required_base);
