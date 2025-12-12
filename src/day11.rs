@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use itertools::Itertools;
 
 /// Type alias for memoization cache: Map<NodeId, PathCount>
 /// When called from the segmented approach, the "target" node is implicit for that segment.
@@ -125,13 +126,12 @@ fn calculate_path_sequence(
     }
 
     let mut total_paths = 1;
-    // Process each consecutive pair of nodes in the sequence
-    for window in nodes.windows(2) {
-        let (start, end) = (window[0], window[1]);
+    // Process each consecutive pair of nodes using itertools::tuple_windows
+    for (start, end) in nodes.iter().tuple_windows() {
 
         // Use a fresh memoization cache for each segment to prevent interference between calculations
         let mut memo = PathMemo::new();
-        let paths = count_paths_memo(graph, start, end, &mut memo);
+        let paths = count_paths_memo(graph, *start, *end, &mut memo);
         total_paths *= paths;
     }
 

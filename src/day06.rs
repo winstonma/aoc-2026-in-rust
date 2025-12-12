@@ -30,21 +30,25 @@ impl<'a> Grid<'a> {
             }
         }
 
+        // Group consecutive columns with content into ranges
         let mut ranges = Vec::new();
-        let mut col = 0;
-        while col < self.width {
-            // Skip empty columns
-            if !col_has_content[col] {
-                col += 1;
-                continue;
-            }
+        let mut iter = (0..self.width).filter(|&col| col_has_content[col]);
 
-            // Found start of a block
-            let start = col;
-            while col < self.width && col_has_content[col] {
-                col += 1;
+        if let Some(mut start) = iter.next() {
+            let mut end = start;
+            for col in iter {
+                if col == end + 1 {
+                    // Consecutive, extend range
+                    end = col;
+                } else {
+                    // Gap found, save current range and start new one
+                    ranges.push((start, end + 1));
+                    start = col;
+                    end = col;
+                }
             }
-            ranges.push((start, col));
+            // Don't forget the last range
+            ranges.push((start, end + 1));
         }
         ranges
     }

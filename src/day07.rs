@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use grid::Grid;
+use itertools::Itertools;
 
 fn parse_grid(input: &str) -> Grid<char> {
     let rows: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
@@ -57,8 +58,8 @@ pub fn part_one(input: &str) -> i64 {
             }
         }
 
-        // Remove duplicate positions to avoid counting the same position multiple times
-        active_beams = next_beams.into_iter().collect::<HashSet<_>>().into_iter().collect();
+        // Remove duplicate positions using itertools for efficiency
+        active_beams = next_beams.into_iter().unique().collect();
     }
 
     splits_count
