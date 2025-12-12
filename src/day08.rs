@@ -1,5 +1,6 @@
 use itertools::Itertools;
 use std::collections::BinaryHeap;
+use bitvec::prelude::*;
 
 #[derive(Debug, Clone, Copy)]
 struct Point {
@@ -129,7 +130,7 @@ fn solve_part_two_prim(points: &[Point]) -> i64 {
     // Prim's Algorithm state
     let mut min_dists = vec![i64::MAX; n];
     let mut parent = vec![0; n];
-    let mut visited = vec![false; n];
+    let mut visited = bitvec![0; n]; // Use BitVec for memory efficiency
     let mut mst_edges = Vec::with_capacity(n - 1);
 
     // Start at node 0
@@ -152,7 +153,7 @@ fn solve_part_two_prim(points: &[Point]) -> i64 {
             break; // All reachable nodes visited
         }
 
-        visited[u] = true;
+        visited.set(u, true);
 
         // If not root, add the edge (parent[u], u) to our MST list
         if u != 0 {

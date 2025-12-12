@@ -1,4 +1,9 @@
 use std::collections::{HashSet, VecDeque};
+// Import bitvec essentials for the grid
+use bitvec::prelude::*;
+
+// Define the Grid type using BitVec for memory efficiency
+type Grid = BitVec<usize, Lsb0>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Shape {
@@ -89,24 +94,27 @@ fn get_all_variations(base: &Shape) -> Vec<Shape> {
 
 // Optimized Connectivity Check
 fn can_fit_remaining(
-    grid: &Vec<bool>,
+    // Grid type changed to BitVec
+    grid: &Grid,
     grid_width: usize,
     grid_height: usize,
     needed_area: usize,
     min_shape_size: usize,
     start_search: usize,
 ) -> bool {
-    let mut visited = vec![false; grid.len()];
+    // Use BitVec for visited tracking for memory efficiency
+    let mut visited: BitVec<usize, Lsb0> = bitvec![0; grid.len()];
 
     let mut potentially_usable_area = 0;
     let size = grid.len();
 
     for i in start_search..size {
+        // Accessing grid[i] works on BitVec
         if !grid[i] && !visited[i] {
             let mut region_size = 0;
             let mut queue = VecDeque::new();
             queue.push_back(i);
-            visited[i] = true;
+            visited.set(i, true);
 
             while let Some(curr) = queue.pop_front() {
                 region_size += 1;
@@ -116,19 +124,19 @@ fn can_fit_remaining(
                 // Inline neighbors for speed
                 if r > 0 {
                     let next = curr - grid_width;
-                    if !grid[next] && !visited[next] { visited[next] = true; queue.push_back(next); }
+                    if !grid[next] && !visited[next] { visited.set(next, true); queue.push_back(next); }
                 }
                 if r < grid_height - 1 {
                     let next = curr + grid_width;
-                    if !grid[next] && !visited[next] { visited[next] = true; queue.push_back(next); }
+                    if !grid[next] && !visited[next] { visited.set(next, true); queue.push_back(next); }
                 }
                 if c > 0 {
                     let next = curr - 1;
-                    if !grid[next] && !visited[next] { visited[next] = true; queue.push_back(next); }
+                    if !grid[next] && !visited[next] { visited.set(next, true); queue.push_back(next); }
                 }
                 if c < grid_width - 1 {
                     let next = curr + 1;
-                    if !grid[next] && !visited[next] { visited[next] = true; queue.push_back(next); }
+                    if !grid[next] && !visited[next] { visited.set(next, true); queue.push_back(next); }
                 }
             }
 
@@ -144,7 +152,8 @@ fn can_fit_remaining(
 fn solve(
     grid_width: usize,
     grid_height: usize,
-    grid: &mut Vec<bool>,
+    // Grid type changed to &mut BitVec
+    grid: &mut Grid,
     reqs: &[(usize, usize)], // (shape_id, size)
     req_idx: usize,
     variations_map: &Vec<Vec<BakedShape>>,
@@ -183,6 +192,7 @@ fn solve(
     let grid_len = grid.len();
 
     for pos in start_scan..grid_len {
+        // Accessing grid[pos] works on BitVec
         if grid[pos] { continue; }
 
         let c = pos % grid_width;
@@ -213,16 +223,20 @@ fn solve(
             }
 
             if fits {
-                // 3. Place
+                // 3. Place (Assignment grid[index] = value works on BitVec)
                 for &offset in &shape.offsets {
-                    grid[pos + offset] = true;
+                    grid.set(pos + offset, true);
                 }
 
-                // Update min_free_idx
-                let mut next_min = min_free_idx;
-                while next_min < grid_len && grid[next_min] {
-                    next_min += 1;
-                }
+                // Update min_free_idx using optimized bitvec search
+                let next_min = if min_free_idx < grid_len {
+                    // Use BitSlice::first_zero() for word-level optimized search
+                    grid[min_free_idx..].first_zero()
+                        .map(|idx| min_free_idx + idx)
+                        .unwrap_or(grid_len)
+                } else {
+                    grid_len
+                };
 
                 // 4. Recurse (using the updated empty cell count)
                 if solve(
@@ -240,9 +254,9 @@ fn solve(
                     return true;
                 }
 
-                // 5. Backtrack
+                // 5. Backtrack (Assignment grid[index] = value works on BitVec)
                 for &offset in &shape.offsets {
-                    grid[pos + offset] = false;
+                    grid.set(pos + offset, false);
                 }
             }
         }
@@ -322,7 +336,8 @@ pub fn part_one(input: &str) -> i64 {
             .map(|vars| vars.iter().map(|s| s.bake(w)).collect())
             .collect();
 
-        let mut grid = vec![false; w * h];
+        // Use BitVec::repeat(false, size) for efficient initialization
+        let mut grid: Grid = BitVec::repeat(false, w * h);
         let total_cells = w * h;
 
         if solve(w, h, &mut grid, &requirements, 0, &baked_variations, 0, 0, 0, total_cells) {
