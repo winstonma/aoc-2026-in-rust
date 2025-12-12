@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use itertools::Itertools;
+use grid::Grid;
 
 // Helper function to parse input into coordinates
 fn parse_coordinates(input: &str) -> Vec<(i64, i64)> {
@@ -50,7 +51,7 @@ pub fn part_two(input: &str) -> i64 {
     if w == 0 || h == 0 { return 0; }
 
     // Grid: 1 = invalid/outside, 0 = valid/inside
-    let mut invalid_grid = vec![vec![1u8; h]; w];
+    let mut invalid_grid = Grid::init(w, h, 1u8);
 
     // 3. Optimized Grid Construction (Inverted Scanline)
     // Instead of scanning every row and filtering all edges (O(H * N)),
@@ -86,18 +87,18 @@ pub fn part_two(input: &str) -> i64 {
         for chunk in row_intersections[j].chunks_exact(2) {
             if let [start_xi, end_xi] = chunk {
                 for xi in *start_xi..*end_xi {
-                    invalid_grid[xi][j] = 0;
+                    invalid_grid[(xi, j)] = 0;
                 }
             }
         }
     }
 
     // 4. Build 2D Prefix Sum (using i32 to save space/time, assuming grid fits in RAM)
-    let mut prefix = vec![vec![0i32; h + 1]; w + 1];
+    let mut prefix = Grid::init(w + 1, h + 1, 0i32);
     for x in 0..w {
         for y in 0..h {
-            prefix[x+1][y+1] = (invalid_grid[x][y] as i32)
-                + prefix[x][y+1] + prefix[x+1][y] - prefix[x][y];
+            prefix[(x+1, y+1)] = (invalid_grid[(x, y)] as i32)
+                + prefix[(x, y+1)] + prefix[(x+1, y)] - prefix[(x, y)];
         }
     }
 
@@ -118,10 +119,10 @@ pub fn part_two(input: &str) -> i64 {
             let (yi1, yi2) = (p1.yi.min(p2.yi), p1.yi.max(p2.yi));
 
             // Sum of invalid blocks in rectangle
-            let invalid_count = prefix[xi2][yi2]
-                              - prefix[xi1][yi2]
-                              - prefix[xi2][yi1]
-                              + prefix[xi1][yi1];
+            let invalid_count = prefix[(xi2, yi2)]
+                              - prefix[(xi1, yi2)]
+                              - prefix[(xi2, yi1)]
+                              + prefix[(xi1, yi1)];
 
             if invalid_count == 0 {
                 let area = ((p1.x - p2.x).abs() + 1) * ((p1.y - p2.y).abs() + 1);
