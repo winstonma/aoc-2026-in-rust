@@ -12,72 +12,62 @@ $ cargo run --release 1 --time
 --- Day 1: Secret Entrance ---
 Part One: 995
 Part Two: 5856
-Duration: (79.168µs, 100.789µs)
-```
-
-## Overall
-```
-$ cargo run --release -- --time
-
---- Day 1: Secret Entrance ---
-Part One: 995
-Part Two: 5856
-Duration: (79.168µs, 100.789µs)
+Duration: (69.409µs, 92.803µs)
 
 --- Day 2: Gift Shop ---
 Part One: 30323879646
 Part Two: 43872163557
-Duration: (34.883543ms, 65.86423ms)
+Duration: (10.69µs, 21.079µs)
 
 --- Day 3: Lobby ---
 Part One: 17412
 Part Two: 172681562473501
-Duration: (670.415µs, 89.137µs)
+Duration: (9.480641ms, 65.542µs)
 
 --- Day 4: Printing Department ---
 Part One: 1449
 Part Two: 8746
-Duration: (356.677µs, 1.15931ms)
+Duration: (424.689µs, 1.058307ms)
 
 --- Day 5: Cafeteria ---
 Part One: 739
 Part Two: 344486348901788
-Duration: (124.443µs, 28.363µs)
+Duration: (249.073µs, 51.957µs)
 
---- Day 6: Guard Gallivant ---
-Part One: 4890
-Part Two: 1995
-Duration: (227.606µs, 171.204805ms)
+--- Day 6: Trash Compactor ---
+Part One: 5381996914800
+Part Two: 9627174150897
+Duration: (356.272µs, 160.228µs)
 
---- Day 7: Bridge Repair ---
-Part One: 20281182715321
-Part Two: 159490400628354
-Duration: (4.681358ms, 113.218504ms)
+--- Day 7: Laboratories ---
+Part One: 1499
+Part Two: 24743903847942
+Duration: (572.324µs, 512.523µs)
 
---- Day 8: Resonant Collinearity ---
-Part One: 249
-Part Two: 905
-Duration: (68.511µs, 163.703µs)
+--- Day 8: Playground ---
+Part One: 330786
+Part Two: 3276581616
+Duration: (1.387529ms, 2.22208ms)
 
---- Day 9: Disk Fragmenter ---
-Part One: 6471961544878
-Part Two: 6511178035564
-Duration: (1.217109ms, 16.180202ms)
+--- Day 9: Movie Theater ---
+Part One: 4782896435
+Part Two: 1540060480
+Duration: (163.383µs, 689.301µs)
 
---- Day 10: Hoof It ---
+--- Day 10: Factory ---
+Part One: 399
+Part Two: 15633
+Duration: (8.875507ms, 20.726303ms)
+
+--- Day 11: Reactor ---
 Part One: 786
-Part Two: 1722
-Duration: (803.928µs, 422.168µs)
+Part Two: 495845045016588
+Duration: (352.044µs, 534.233µs)
 
---- Day 11: Plutonian Pebbles ---
-Part One: 200446
-Part Two: 238317474993392
-Duration: (264.205µs, 8.325752ms)
-
---- Day 12: Garden Groups ---
-Part One: 1424006
-Part Two: 858684
-Duration: (662.351µs, 5.79395ms)
+--- Day 12: Christmas Tree Farm ---
+Part One: 476
+Part Two: 1
+Duration: (16.78637ms, 1.833µs)
 ```
 
 `AMD Ryzen 6800U`
