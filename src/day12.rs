@@ -8,18 +8,12 @@ struct Shape {
     id: usize,
 }
 
-// A shape "baked" for a specific grid width, using linear indices
+// A shape "baked" for a specific grid width, using linear indices.
+// Cleaned up to only contain necessary fields for optimization.
 #[derive(Debug, Clone)]
 struct BakedShape {
-    offsets: Vec<usize>, // Linear offsets: (r*w + c)
-    #[allow(dead_code)]
-    width: usize,
-    #[allow(dead_code)]
-    height: usize,
-    #[allow(dead_code)]
-    id: usize,
-    #[allow(dead_code)]
-    size: usize,         // Number of filled cells
+    offsets: Vec<usize>, // Linear offsets: (r*w + c) relative to the top-left cell of the shape.
+    width: usize,        // Only width is needed for the column boundary check (pos % w + shape.width > w).
 }
 
 impl Shape {
@@ -76,9 +70,6 @@ impl Shape {
         BakedShape {
             offsets,
             width: self.width,
-            height: self.height,
-            id: self.id,
-            size: self.cells.len(),
         }
     }
 }
@@ -97,7 +88,6 @@ fn get_all_variations(base: &Shape) -> Vec<Shape> {
 }
 
 // Optimized Connectivity Check
-// Only runs when strictly necessary
 fn can_fit_remaining(
     grid: &Vec<bool>,
     grid_width: usize,
@@ -107,9 +97,6 @@ fn can_fit_remaining(
     start_search: usize,
 ) -> bool {
     let mut visited = vec![false; grid.len()];
-
-    // Optimization: Don't initialize full visited array logic, just track locally
-    // Actually, simple visited array is fine, but we only scan from start_search
 
     let mut potentially_usable_area = 0;
     let size = grid.len();
@@ -172,7 +159,6 @@ fn solve(
     }
 
     // --- Optimization 1: O(1) Area Pruning ---
-    // Instead of counting false in grid, we use the tracker
     let needed_area: usize = reqs[req_idx..].iter().map(|(_, size)| size).sum();
     if current_empty_count < needed_area {
         return false;
@@ -180,8 +166,6 @@ fn solve(
 
     // --- Optimization 2: Conditional Connectivity Pruning ---
     // Only run expensive BFS if the "slack" (waste allowed) is small.
-    // Heuristic: If we have < 15 extra empty cells, check for dead-end islands.
-    // If we have tons of space, it's faster to just try fitting pieces.
     if current_empty_count - needed_area < 16 {
         let min_shape_size = reqs.last().map(|x| x.1).unwrap_or(0);
         if !can_fit_remaining(grid, grid_width, grid_height, needed_area, min_shape_size, min_free_idx) {
@@ -201,20 +185,27 @@ fn solve(
     for pos in start_scan..grid_len {
         if grid[pos] { continue; }
 
-        let c = pos % grid_width; // Need 'c' for boundary check
+        let c = pos % grid_width;
 
         let start_v = if same_as_prev && pos == start_pos_constraint { last_var_idx } else { 0 };
 
         for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
-            // 1. Boundary Check (Pre-check logic)
-            // If shape width goes off the right edge, skip
+            // 1. Boundary Check (using pre-baked width)
             if c + shape.width > grid_width { continue; }
-            // If shape height goes off bottom, skip (linear check handles this implicitly but safety first)
-            if pos + shape.offsets.last().unwrap_or(&0) >= grid_len { continue; }
 
-            // 2. Collision Check (Linearized)
+            // Safety check for height/bottom boundary
+            // We use the last (largest) offset in the baked list.
+            if let Some(&max_offset) = shape.offsets.last() {
+                if pos + max_offset >= grid_len { continue; }
+            } else {
+                continue; // Should not happen for valid shapes
+            }
+
+
+            // 2. Collision Check (Linearized and O(Shape Area))
             let mut fits = true;
             for &offset in &shape.offsets {
+                // Bounds check is implicitly handled by the outer loop and the safety check above
                 if grid[pos + offset] {
                     fits = false;
                     break;
@@ -233,7 +224,7 @@ fn solve(
                     next_min += 1;
                 }
 
-                // 4. Recurse
+                // 4. Recurse (using the updated empty cell count)
                 if solve(
                     grid_width,
                     grid_height,
@@ -244,7 +235,7 @@ fn solve(
                     pos,
                     v_idx,
                     next_min,
-                    current_empty_count - shape_size // Update tracker
+                    current_empty_count - shape_size
                 ) {
                     return true;
                 }
@@ -327,7 +318,6 @@ pub fn part_one(input: &str) -> i64 {
         requirements.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         // Pre-bake shapes for THIS grid width
-        // This converts (r,c) logic to purely linear offsets for speed
         let baked_variations: Vec<Vec<BakedShape>> = variations.iter()
             .map(|vars| vars.iter().map(|s| s.bake(w)).collect())
             .collect();
