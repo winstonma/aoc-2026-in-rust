@@ -6,12 +6,8 @@ macro_rules! puzzle {
     ($mod:ident, $title:expr) => {
         (
             $title,
-            |input| {
-                aoc::$mod::part_one(input).to_string()
-            },
-            |input| {
-                aoc::$mod::part_two(input).to_string()
-            },
+            |input| aoc::$mod::part_one(input).to_string(),
+            |input| aoc::$mod::part_two(input).to_string(),
         )
     };
 }
@@ -46,9 +42,8 @@ fn main() {
     let show_time = env::args().any(|a| a == "--time");
 
     // Collect the days to run from command-line arguments.
-    let mut days: Vec<usize> = env::args()
-        .filter_map(|a| a.parse().ok())
-        .collect();
+    let mut days: Vec<usize> =
+        env::args().filter_map(|a| a.parse().ok()).collect();
 
     // If no days are provided, run all puzzles.
     if days.is_empty() {
@@ -64,15 +59,16 @@ fn main() {
 // Function to run a specific day's puzzle.
 fn run_day(
     puzzles: &Vec<(&str, SolverFn, SolverFn)>, // Vector of puzzle definitions.
-    filename: &str,                           // Filename for the input.
-    show_time: bool,                          // Flag to display execution times.
-    day: usize,                               // The day to run.
+    filename: &str,                            // Filename for the input.
+    show_time: bool, // Flag to display execution times.
+    day: usize,      // The day to run.
 ) {
     let (title, part1, part2) = puzzles[day - 1]; // Get the title and solver functions for the day.
 
     // Try to read both parts, fallback to part 1 if part 2 doesn't exist
     let input1 = aoc::read_as_string(day as u8, filename, 1);
-    let input2 = aoc::read_as_string_safe(day as u8, filename, 2).unwrap_or_else(|| input1.clone());
+    let input2 = aoc::read_as_string_safe(day as u8, filename, 2)
+        .unwrap_or_else(|| input1.clone());
 
     println!("--- Day {}: {} ---", day, title); // Print the day and title.
 

@@ -1,4 +1,3 @@
-
 #[derive(Debug, Clone, Copy)]
 enum Direction {
     Right,
@@ -25,7 +24,11 @@ impl Dial {
     }
 
     /// Rotates the dial and counts how many times it passes 0 using mathematical calculation
-    fn rotate_with_count(&mut self, distance: i32, direction: Direction) -> i32 {
+    fn rotate_with_count(
+        &mut self,
+        distance: i32,
+        direction: Direction,
+    ) -> i32 {
         let start_pos = self.position;
         let full_cycles = distance / 100;
         let remaining = distance % 100;
@@ -35,7 +38,7 @@ impl Dial {
                 // Moving right: cross 0 if we go past position 0 (from 99 to 0)
                 let end_pos = start_pos + remaining;
                 full_cycles + if end_pos >= 100 { 1 } else { 0 }
-            },
+            }
             Direction::Left => {
                 // Moving left: cross 0 if we go below position 0 (from 0 to 99)
                 full_cycles + if start_pos < remaining { 1 } else { 0 }
@@ -44,7 +47,7 @@ impl Dial {
 
         self.position = match direction {
             Direction::Right => (start_pos + distance).rem_euclid(100),
-            Direction::Left => (start_pos - distance).rem_euclid(100)
+            Direction::Left => (start_pos - distance).rem_euclid(100),
         };
 
         crosses

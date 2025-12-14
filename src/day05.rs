@@ -8,7 +8,10 @@ fn parse_ranges(range_str: &str) -> Vec<(i64, i64)> {
         .filter(|line| !line.trim().is_empty())
         .filter_map(|line| {
             line.split_once('-').and_then(|(start_str, end_str)| {
-                Some((start_str.trim().parse().ok()?, end_str.trim().parse().ok()?))
+                Some((
+                    start_str.trim().parse().ok()?,
+                    end_str.trim().parse().ok()?,
+                ))
             })
         })
         .collect()

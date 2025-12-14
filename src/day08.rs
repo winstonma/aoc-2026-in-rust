@@ -1,6 +1,6 @@
+use bitvec::prelude::*;
 use itertools::Itertools;
 use std::collections::BinaryHeap;
-use bitvec::prelude::*;
 
 #[derive(Debug, Clone, Copy)]
 struct Point {
@@ -72,7 +72,9 @@ fn parse_points(input: &str) -> Vec<Point> {
         .map(|line| {
             let coords: Vec<i64> = line
                 .split(',')
-                .map(|s| s.trim().parse().expect("Failed to parse coordinate"))
+                .map(|s| {
+                    s.trim().parse().expect("Failed to parse coordinate")
+                })
                 .collect();
             Point {
                 x: coords[0],
@@ -85,7 +87,10 @@ fn parse_points(input: &str) -> Vec<Point> {
 
 // Optimization for Part 1: Get only the k smallest edges without sorting all N^2 edges
 // We use a Max-Heap of size k to maintain the smallest k edges seen so far.
-fn get_k_smallest_edges(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> {
+fn get_k_smallest_edges(
+    points: &[Point],
+    k: usize,
+) -> Vec<(i64, usize, usize)> {
     // Heap stores (dist, i, j). We want a MaxHeap so we can pop the largest of the "smallest k".
     let mut heap = BinaryHeap::with_capacity(k + 1);
     let n = points.len();
@@ -112,9 +117,7 @@ fn get_k_smallest_edges(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> 
     let mut edges = heap.into_vec();
     // Sort logic: Distance asc, then i asc, then j asc
     edges.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(a.1.cmp(&b.1))
-            .then(a.2.cmp(&b.2))
+        a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
     });
 
     edges
@@ -125,7 +128,9 @@ fn get_k_smallest_edges(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> 
 // This corresponds to the edge in the MST with the maximum weight (and largest indices tie-break).
 fn solve_part_two_prim(points: &[Point]) -> i64 {
     let n = points.len();
-    if n < 2 { return 1; }
+    if n < 2 {
+        return 1;
+    }
 
     // Prim's Algorithm state
     let mut min_dists = vec![i64::MAX; n];
@@ -158,7 +163,11 @@ fn solve_part_two_prim(points: &[Point]) -> i64 {
         // If not root, add the edge (parent[u], u) to our MST list
         if u != 0 {
             // Ensure tuple is (min, max) for consistent sorting later
-            let (p1, p2) = if parent[u] < u { (parent[u], u) } else { (u, parent[u]) };
+            let (p1, p2) = if parent[u] < u {
+                (parent[u], u)
+            } else {
+                (u, parent[u])
+            };
             mst_edges.push((current_min_dist, p1, p2));
         }
 
@@ -178,11 +187,10 @@ fn solve_part_two_prim(points: &[Point]) -> i64 {
     // Sort the N-1 MST edges and pick the last one.
     // Kruskal's processes edges in order. The edge that finally connects the components
     // is the largest edge in the MST. If there are ties, it's the one appearing last in sort order.
-    if let Some((_, i, j)) = mst_edges.iter().max_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(a.1.cmp(&b.1))
-            .then(a.2.cmp(&b.2))
-    }) {
+    if let Some((_, i, j)) = mst_edges
+        .iter()
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+    {
         points[*i].x * points[*j].x
     } else {
         1

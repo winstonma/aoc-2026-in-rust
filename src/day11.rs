@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use itertools::Itertools;
+use std::collections::HashMap;
 
 /// Type alias for memoization cache: Map<NodeId, PathCount>
 /// When called from the segmented approach, the "target" node is implicit for that segment.
@@ -20,7 +20,7 @@ fn count_paths_memo(
     graph: &[Vec<usize>],
     current_node: usize,
     target_node: usize,
-    memo: &mut PathMemo
+    memo: &mut PathMemo,
 ) -> i64 {
     if current_node == target_node {
         return 1;
@@ -59,24 +59,30 @@ fn parse_graph(input: &str) -> (Vec<Vec<usize>>, HashMap<String, usize>) {
 
     for line in input.lines() {
         let line = line.trim();
-        if line.is_empty() { continue; }
+        if line.is_empty() {
+            continue;
+        }
 
         let parts: Vec<&str> = line.split(':').collect();
-        if parts.len() != 2 { continue; }
+        if parts.len() != 2 {
+            continue;
+        }
 
         let source_node_name = parts[0].trim();
 
         // Get or create unique ID for the source node
-        let source_node_id = if let Some(&id) = node_name_to_id.get(source_node_name) {
-            id
-        } else {
-            let id = next_id;
-            node_name_to_id.insert(source_node_name.to_string(), id);
-            next_id += 1;
-            id
-        };
+        let source_node_id =
+            if let Some(&id) = node_name_to_id.get(source_node_name) {
+                id
+            } else {
+                let id = next_id;
+                node_name_to_id.insert(source_node_name.to_string(), id);
+                next_id += 1;
+                id
+            };
 
-        let connected_nodes: Vec<String> = parts[1].trim()
+        let connected_nodes: Vec<String> = parts[1]
+            .trim()
             .split_whitespace()
             .map(|s| s.to_string())
             .collect();
@@ -87,10 +93,10 @@ fn parse_graph(input: &str) -> (Vec<Vec<usize>>, HashMap<String, usize>) {
     // Pass 2: Ensure all target nodes have IDs assigned (even if they are leaf nodes)
     for (_, targets) in &raw_edges {
         for target_node_name in targets {
-             if !node_name_to_id.contains_key(target_node_name) {
+            if !node_name_to_id.contains_key(target_node_name) {
                 node_name_to_id.insert(target_node_name.clone(), next_id);
                 next_id += 1;
-             }
+            }
         }
     }
 
@@ -117,10 +123,7 @@ fn parse_graph(input: &str) -> (Vec<Vec<usize>>, HashMap<String, usize>) {
 ///
 /// # Returns
 /// Total number of paths for the entire sequence
-fn calculate_path_sequence(
-    graph: &[Vec<usize>],
-    nodes: &[usize]
-) -> i64 {
+fn calculate_path_sequence(graph: &[Vec<usize>], nodes: &[usize]) -> i64 {
     if nodes.len() < 2 {
         return 1; // Single node or empty sequence has one "path" (no movement required)
     }
@@ -128,7 +131,6 @@ fn calculate_path_sequence(
     let mut total_paths = 1;
     // Process each consecutive pair of nodes using itertools::tuple_windows
     for (start, end) in nodes.iter().tuple_windows() {
-
         // Use a fresh memoization cache for each segment to prevent interference between calculations
         let mut memo = PathMemo::new();
         let paths = count_paths_memo(graph, *start, *end, &mut memo);
@@ -198,12 +200,22 @@ pub fn part_two(input: &str) -> i64 {
     // Calculate paths for both possible sequences
     let route_a_paths = calculate_path_sequence(
         &graph,
-        &[start_node_id, required_node1_id, required_node2_id, end_node_id]
+        &[
+            start_node_id,
+            required_node1_id,
+            required_node2_id,
+            end_node_id,
+        ],
     );
 
     let route_b_paths = calculate_path_sequence(
         &graph,
-        &[start_node_id, required_node2_id, required_node1_id, end_node_id]
+        &[
+            start_node_id,
+            required_node2_id,
+            required_node1_id,
+            end_node_id,
+        ],
     );
 
     route_a_paths + route_b_paths

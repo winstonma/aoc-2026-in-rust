@@ -14,12 +14,18 @@ pub mod day11;
 pub mod day12;
 
 pub fn read_as_string(day: u8, filename: &str, part: u8) -> String {
-    let filename = format!("inputs/{:02}-{}-part{:01}.txt", day, filename, part);
+    let filename =
+        format!("inputs/{:02}-{}-part{:01}.txt", day, filename, part);
     fs::read_to_string(filename).unwrap()
 }
 
-pub fn read_as_string_safe(day: u8, filename: &str, part: u8) -> Option<String> {
-    let filename = format!("inputs/{:02}-{}-part{:01}.txt", day, filename, part);
+pub fn read_as_string_safe(
+    day: u8,
+    filename: &str,
+    part: u8,
+) -> Option<String> {
+    let filename =
+        format!("inputs/{:02}-{}-part{:01}.txt", day, filename, part);
     fs::read_to_string(filename).ok()
 }
 

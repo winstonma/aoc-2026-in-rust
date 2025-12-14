@@ -9,7 +9,11 @@ impl<'a> Grid<'a> {
         let lines: Vec<&[u8]> = input.lines().map(|l| l.as_bytes()).collect();
         let width = lines.iter().map(|l| l.len()).max().unwrap_or(0);
         let height = lines.len();
-        Self { lines, width, height }
+        Self {
+            lines,
+            width,
+            height,
+        }
     }
 
     // Identifies ranges of columns that contain content (problems)
@@ -75,7 +79,9 @@ impl<'a> Grid<'a> {
 
 pub fn part_one(input: &str) -> i64 {
     let grid = Grid::new(input);
-    if grid.height < 2 { return 0; }
+    if grid.height < 2 {
+        return 0;
+    }
 
     let ranges = grid.get_problem_ranges();
     let mut total = 0;
@@ -107,7 +113,7 @@ pub fn part_one(input: &str) -> i64 {
             match operator {
                 b'+' => total += numbers.iter().sum::<i64>(),
                 b'*' => total += numbers.iter().product::<i64>(),
-                _ => {},
+                _ => {}
             }
         }
     }
@@ -117,7 +123,9 @@ pub fn part_one(input: &str) -> i64 {
 
 pub fn part_two(input: &str) -> i64 {
     let grid = Grid::new(input);
-    if grid.height < 2 { return 0; }
+    if grid.height < 2 {
+        return 0;
+    }
 
     let ranges = grid.get_problem_ranges();
     let mut total = 0;
@@ -153,7 +161,7 @@ pub fn part_two(input: &str) -> i64 {
             match operator {
                 b'+' => total += numbers.iter().sum::<i64>(),
                 b'*' => total += numbers.iter().product::<i64>(),
-                _ => {},
+                _ => {}
             }
         }
     }

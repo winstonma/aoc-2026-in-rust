@@ -1,9 +1,10 @@
-use std::collections::HashMap;
 use grid::Grid;
 use itertools::Itertools;
+use std::collections::HashMap;
 
 fn parse_grid(input: &str) -> Grid<char> {
-    let rows: Vec<Vec<char>> = input.lines().map(|line| line.chars().collect()).collect();
+    let rows: Vec<Vec<char>> =
+        input.lines().map(|line| line.chars().collect()).collect();
     let cols = rows.first().map(|r| r.len()).unwrap_or(0);
     Grid::from_vec(rows.into_iter().flatten().collect(), cols)
 }
@@ -18,7 +19,8 @@ pub fn part_one(input: &str) -> i64 {
     let grid = parse_grid(input);
 
     // Find the starting position 'S'
-    let (start_row, start_col) = find_start_position(&grid).expect("Starting position 'S' not found");
+    let (start_row, start_col) =
+        find_start_position(&grid).expect("Starting position 'S' not found");
 
     // Track active beam positions as (row, col)
     let mut active_beams = vec![(start_row, start_col)];
@@ -69,7 +71,8 @@ pub fn part_two(input: &str) -> i64 {
     let grid = parse_grid(input);
 
     // Find the starting position 'S'
-    let (start_row, start_col) = find_start_position(&grid).expect("Starting position 'S' not found");
+    let (start_row, start_col) =
+        find_start_position(&grid).expect("Starting position 'S' not found");
 
     // Use a queue-based approach to simulate quantum splitting
     // Store (row, col) -> count of particles that reach this position
@@ -94,17 +97,23 @@ pub fn part_two(input: &str) -> i64 {
                     // Split the beam - particle goes left and right
                     // Add left beam if within bounds
                     if cur_col > 0 {
-                        *next_particles.entry((next_row, cur_col - 1)).or_insert(0) += particle_count;
+                        *next_particles
+                            .entry((next_row, cur_col - 1))
+                            .or_insert(0) += particle_count;
                     }
 
                     // Add right beam if within bounds
                     if cur_col < grid.cols() - 1 {
-                        *next_particles.entry((next_row, cur_col + 1)).or_insert(0) += particle_count;
+                        *next_particles
+                            .entry((next_row, cur_col + 1))
+                            .or_insert(0) += particle_count;
                     }
                 }
                 _ => {
                     // Continue downward
-                    *next_particles.entry((next_row, cur_col)).or_insert(0) += particle_count;
+                    *next_particles
+                        .entry((next_row, cur_col))
+                        .or_insert(0) += particle_count;
                 }
             }
         }

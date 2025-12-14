@@ -59,10 +59,12 @@ mod parser {
 
 /// Parses a machine configuration string for part one
 fn parse_machine_part_one(line: &str) -> Option<MachineConfig> {
-    let target_lights = line.find('[')
+    let target_lights = line
+        .find('[')
         .and_then(|start| line.find(']').map(|end| (start, end)))
         .map(|(start, end)| {
-            line[start + 1..end].chars()
+            line[start + 1..end]
+                .chars()
                 .map(|c| if c == '#' { 1.0 } else { 0.0 })
                 .collect::<Vec<f64>>()
         })?;
@@ -77,7 +79,7 @@ fn parse_machine_part_one(line: &str) -> Option<MachineConfig> {
 fn solve_machine_part_one(machine: &MachineConfig) -> i64 {
     let num_lights = machine.target.len();
     let num_buttons = machine.button_effects.len();
-    
+
     // Build the augmented matrix [A|b] directly for GF(2)
     let mut equations_matrix = vec![vec![0; num_buttons + 1]; num_lights];
 
@@ -86,7 +88,8 @@ fn solve_machine_part_one(machine: &MachineConfig) -> i64 {
         equations_matrix[i][num_buttons] = machine.target[i].round() as i32;
 
         // Button effects (LHS coefficients)
-        for (j, affected_indices) in machine.button_effects.iter().enumerate() {
+        for (j, affected_indices) in machine.button_effects.iter().enumerate()
+        {
             // Check if light i is affected by button j
             if affected_indices.contains(&i) {
                 equations_matrix[i][j] = 1;
@@ -101,12 +104,17 @@ fn solve_machine_part_one(machine: &MachineConfig) -> i64 {
 /// Performs Gaussian elimination over GF(2) (binary field)
 fn gaussian_elimination_gf2(matrix: &mut Vec<Vec<i32>>) {
     let rows = matrix.len();
-    let cols = if !matrix.is_empty() { matrix[0].len() } else { 0 };
+    let cols = if !matrix.is_empty() {
+        matrix[0].len()
+    } else {
+        0
+    };
     let mut pivot_row = 0;
 
     for col in 0..cols - 1 {
         // Find pivot
-        if let Some(pivot_idx) = find_pivot_row(matrix, pivot_row, rows, col) {
+        if let Some(pivot_idx) = find_pivot_row(matrix, pivot_row, rows, col)
+        {
             if pivot_idx != pivot_row {
                 matrix.swap(pivot_idx, pivot_row);
             }
@@ -119,12 +127,23 @@ fn gaussian_elimination_gf2(matrix: &mut Vec<Vec<i32>>) {
 }
 
 /// Finds a row with a 1 in the specified column starting from pivot_row
-fn find_pivot_row(matrix: &[Vec<i32>], start_row: usize, rows: usize, col: usize) -> Option<usize> {
+fn find_pivot_row(
+    matrix: &[Vec<i32>],
+    start_row: usize,
+    rows: usize,
+    col: usize,
+) -> Option<usize> {
     (start_row..rows).find(|&row| matrix[row][col] == 1)
 }
 
 /// Eliminates all other 1s in the column using XOR operations
-fn eliminate_column_gf2(matrix: &mut [Vec<i32>], pivot_row: usize, rows: usize, cols: usize, col: usize) {
+fn eliminate_column_gf2(
+    matrix: &mut [Vec<i32>],
+    pivot_row: usize,
+    rows: usize,
+    cols: usize,
+    col: usize,
+) {
     for row in 0..rows {
         if row != pivot_row && matrix[row][col] == 1 {
             for c in 0..cols {
@@ -151,11 +170,15 @@ fn has_zero_solution(equations_matrix: &[Vec<i32>]) -> bool {
 }
 
 /// Verifies if an assignment satisfies all equations
-fn is_valid_solution(equations_matrix: &[Vec<i32>], assignment: &[i32]) -> bool {
+fn is_valid_solution(
+    equations_matrix: &[Vec<i32>],
+    assignment: &[i32],
+) -> bool {
     let num_vars = assignment.len();
 
     equations_matrix.iter().all(|row| {
-        let result = (0..num_vars).fold(0, |acc, j| acc ^ (assignment[j] * row[j]));
+        let result =
+            (0..num_vars).fold(0, |acc, j| acc ^ (assignment[j] * row[j]));
         result == row[num_vars]
     })
 }
@@ -201,7 +224,6 @@ fn count_min_presses(equations_matrix: &[Vec<i32>]) -> i64 {
     -1
 }
 
-
 /// Parses a machine configuration string for part two
 fn parse_machine_part_two(line: &str) -> Option<MachineConfig> {
     let target_requirements = parser::parse_joltage_requirements(line)?
@@ -229,7 +251,7 @@ struct LinearSystemSolution {
 fn solve_machine_part_two(machine: &MachineConfig) -> i64 {
     let num_buttons = machine.button_effects.len();
     let num_equations = machine.target.len();
-    
+
     // Build the augmented matrix [A|b] directly for real number elimination
     let mut matrix = vec![vec![0.0f64; num_buttons + 1]; num_equations];
 
@@ -238,7 +260,8 @@ fn solve_machine_part_two(machine: &MachineConfig) -> i64 {
         matrix[i][num_buttons] = machine.target[i];
 
         // Button effects (LHS coefficients)
-        for (j, affected_indices) in machine.button_effects.iter().enumerate() {
+        for (j, affected_indices) in machine.button_effects.iter().enumerate()
+        {
             if affected_indices.contains(&i) {
                 matrix[i][j] = 1.0;
             }
@@ -249,9 +272,9 @@ fn solve_machine_part_two(machine: &MachineConfig) -> i64 {
         return 0;
     }
 
-    let mut matrix_clone = matrix; 
+    let mut matrix_clone = matrix;
     let solution = gaussian_elimination_rref(&mut matrix_clone);
-    
+
     // Optimized Search Setup
     let mut min_total_presses: Option<i64> = None;
 
@@ -270,7 +293,7 @@ fn solve_machine_part_two(machine: &MachineConfig) -> i64 {
     for &f_col in &solution.free_cols {
         let mut cost_impact = 1.0;
         let mut deps = Vec::new();
-        
+
         for (&_p_col, &row) in &solution.pivot_map {
             let coeff = solution.matrix[row][f_col];
             if coeff.abs() > 1e-9 {
@@ -289,20 +312,20 @@ fn solve_machine_part_two(machine: &MachineConfig) -> i64 {
     const SEARCH_LIMIT: i64 = 200;
     let num_free = solution.free_cols.len();
     let num_pivots = num_equations; // Max rows
-    
+
     // max_recovery[free_idx][row_idx] = max value subsequent free vars (from free_idx onwards) can add to row_idx
     let mut max_recovery = vec![vec![0.0; num_pivots]; num_free + 1];
 
     for i in (0..num_free).rev() {
         for row in 0..num_pivots {
-            let mut gain = max_recovery[i+1][row];
+            let mut gain = max_recovery[i + 1][row];
             // Check dependency of free var i on this row
             // We look up deps manually or iterating dependencies is faster?
             // Using the pre-built deps:
             for &(dep_row, coeff) in &free_var_dependencies[i] {
                 if dep_row == row {
                     // If coeff is negative, we add (-coeff * limit) to pivot.
-                    // Pivot = ... - (coeff * f_val). 
+                    // Pivot = ... - (coeff * f_val).
                     // If coeff is -2.0, adding f_val=200 adds +400 to pivot.
                     if coeff < -1e-9 {
                         gain += -coeff * (SEARCH_LIMIT as f64);
@@ -327,7 +350,7 @@ fn solve_machine_part_two(machine: &MachineConfig) -> i64 {
         &free_var_dependencies,
         &max_recovery,
         &mut min_total_presses,
-        base_cost
+        base_cost,
     );
 
     min_total_presses.unwrap_or(0)
@@ -342,7 +365,7 @@ fn search_min_presses_optimized(
     free_var_dependencies: &[Vec<(usize, f64)>],
     max_recovery: &[Vec<f64>],
     min_total: &mut Option<i64>,
-    base_cost: f64
+    base_cost: f64,
 ) {
     let num_free = solution.free_cols.len();
 
@@ -368,8 +391,8 @@ fn search_min_presses_optimized(
     }
 
     // --- Optimization: Cost Pruning ---
-    // Lower bound of remaining cost. 
-    // If free_var_costs[k] is negative, we could theoretically reduce cost infinitely, 
+    // Lower bound of remaining cost.
+    // If free_var_costs[k] is negative, we could theoretically reduce cost infinitely,
     // but we are bounded by 0..200. Min contribution is when we pick max val (200).
     // If positive, min contribution is 0.
     let mut min_remaining_cost = 0.0;
@@ -378,9 +401,11 @@ fn search_min_presses_optimized(
             min_remaining_cost += free_var_costs[k] * 200.0;
         }
     }
-    
+
     if let Some(best) = *min_total {
-        if base_cost + current_free_cost + min_remaining_cost >= (best as f64) - 1e-4 {
+        if base_cost + current_free_cost + min_remaining_cost
+            >= (best as f64) - 1e-4
+        {
             return;
         }
     }
@@ -390,11 +415,12 @@ fn search_min_presses_optimized(
 
     // Heuristic: If cost impact is positive, try small values first (0..200).
     // If cost impact is negative (reduces total), try large values first (200..0).
-    let range: Box<dyn Iterator<Item = i64>> = if free_var_costs[free_idx] < 0.0 {
-        Box::new((0..=SEARCH_LIMIT).rev())
-    } else {
-        Box::new(0..=SEARCH_LIMIT)
-    };
+    let range: Box<dyn Iterator<Item = i64>> =
+        if free_var_costs[free_idx] < 0.0 {
+            Box::new((0..=SEARCH_LIMIT).rev())
+        } else {
+            Box::new(0..=SEARCH_LIMIT)
+        };
 
     for val in range {
         let val_f = val as f64;
@@ -428,7 +454,7 @@ fn search_min_presses_optimized(
                 free_var_dependencies,
                 max_recovery,
                 min_total,
-                base_cost
+                base_cost,
             );
         }
 
@@ -436,13 +462,14 @@ fn search_min_presses_optimized(
         for &(row, coeff) in &free_var_dependencies[free_idx] {
             current_pivots[row] += coeff * val_f;
         }
-        
+
         // Minor optimization: If we found a solution and we are strictly increasing cost, stop?
         // Only works if cost_coeff is positive.
         if free_var_costs[free_idx] > 1e-9 {
-             if let Some(best) = *min_total {
-                if base_cost + current_free_cost + cost_delta >= (best as f64) {
-                    // Since we are iterating upwards and cost is positive, 
+            if let Some(best) = *min_total {
+                if base_cost + current_free_cost + cost_delta >= (best as f64)
+                {
+                    // Since we are iterating upwards and cost is positive,
                     // future values will only be worse.
                     break;
                 }
@@ -451,11 +478,16 @@ fn search_min_presses_optimized(
     }
 }
 
-
 /// Performs Gaussian elimination to reduced row echelon form
-fn gaussian_elimination_rref(matrix: &mut Vec<Vec<f64>>) -> LinearSystemSolution {
+fn gaussian_elimination_rref(
+    matrix: &mut Vec<Vec<f64>>,
+) -> LinearSystemSolution {
     let num_equations = matrix.len();
-    let num_buttons = if !matrix.is_empty() { matrix[0].len() - 1 } else { 0 };
+    let num_buttons = if !matrix.is_empty() {
+        matrix[0].len() - 1
+    } else {
+        0
+    };
     let mut pivot_cols = Vec::new();
     let mut free_cols = Vec::new();
     let mut pivot_row = 0;
@@ -467,7 +499,8 @@ fn gaussian_elimination_rref(matrix: &mut Vec<Vec<f64>>) -> LinearSystemSolution
         }
 
         // Find pivot with largest absolute value
-        let max_row = find_max_pivot_row(matrix, pivot_row, num_equations, col);
+        let max_row =
+            find_max_pivot_row(matrix, pivot_row, num_equations, col);
 
         if matrix[max_row][col].abs() < 1e-9 {
             free_cols.push(col);
@@ -479,13 +512,21 @@ fn gaussian_elimination_rref(matrix: &mut Vec<Vec<f64>>) -> LinearSystemSolution
 
         // Normalize and eliminate
         normalize_pivot_row(matrix, pivot_row, col, num_buttons);
-        eliminate_column_rref(matrix, pivot_row, num_equations, col, num_buttons);
+        eliminate_column_rref(
+            matrix,
+            pivot_row,
+            num_equations,
+            col,
+            num_buttons,
+        );
 
         pivot_row += 1;
     }
 
     // Map pivot columns to their rows
-    let pivot_map = pivot_cols.iter().enumerate()
+    let pivot_map = pivot_cols
+        .iter()
+        .enumerate()
         .map(|(i, &col)| (col, i))
         .collect();
 
@@ -497,14 +538,29 @@ fn gaussian_elimination_rref(matrix: &mut Vec<Vec<f64>>) -> LinearSystemSolution
 }
 
 /// Finds the row with the largest absolute value in the specified column
-fn find_max_pivot_row(matrix: &[Vec<f64>], start_row: usize, num_equations: usize, col: usize) -> usize {
+fn find_max_pivot_row(
+    matrix: &[Vec<f64>],
+    start_row: usize,
+    num_equations: usize,
+    col: usize,
+) -> usize {
     (start_row..num_equations)
-        .max_by(|&a, &b| matrix[a][col].abs().partial_cmp(&matrix[b][col].abs()).unwrap())
+        .max_by(|&a, &b| {
+            matrix[a][col]
+                .abs()
+                .partial_cmp(&matrix[b][col].abs())
+                .unwrap()
+        })
         .unwrap_or(start_row)
 }
 
 /// Normalizes the pivot row by dividing by the pivot element
-fn normalize_pivot_row(matrix: &mut [Vec<f64>], pivot_row: usize, col: usize, num_buttons: usize) {
+fn normalize_pivot_row(
+    matrix: &mut [Vec<f64>],
+    pivot_row: usize,
+    col: usize,
+    num_buttons: usize,
+) {
     let pivot_val = matrix[pivot_row][col];
     for c in col..=num_buttons {
         matrix[pivot_row][c] /= pivot_val;
@@ -512,7 +568,13 @@ fn normalize_pivot_row(matrix: &mut [Vec<f64>], pivot_row: usize, col: usize, nu
 }
 
 /// Eliminates the column using the pivot row
-fn eliminate_column_rref(matrix: &mut [Vec<f64>], pivot_row: usize, num_equations: usize, col: usize, num_buttons: usize) {
+fn eliminate_column_rref(
+    matrix: &mut [Vec<f64>],
+    pivot_row: usize,
+    num_equations: usize,
+    col: usize,
+    num_buttons: usize,
+) {
     for r in 0..num_equations {
         if r != pivot_row {
             let factor = matrix[r][col];

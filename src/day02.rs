@@ -1,5 +1,5 @@
 use itertools::Itertools;
-use num_integer::{gcd, div_ceil, div_floor};
+use num_integer::{div_ceil, div_floor, gcd};
 use std::cmp::{max, min};
 
 // Parse ranges from the input string
@@ -12,7 +12,7 @@ fn parse_ranges(input: &str) -> Vec<(i64, i64)> {
             range_str.split_once('-').and_then(|(start_str, end_str)| {
                 Some((
                     start_str.trim().parse().ok()?,
-                    end_str.trim().parse().ok()?
+                    end_str.trim().parse().ok()?,
                 ))
             })
         })
@@ -45,7 +45,8 @@ fn find_maximal_periods(digits: u32) -> Vec<u32> {
     // In other words, p is maximal if there does NOT exist a q in the list such that q != p and q % p == 0
     let mut maximal_periods = Vec::new();
     for &p in &proper_divisors {
-        let is_divided_by_another = proper_divisors.iter().any(|&q| q != p && q % p == 0);
+        let is_divided_by_another =
+            proper_divisors.iter().any(|&q| q != p && q % p == 0);
         if !is_divided_by_another {
             maximal_periods.push(p);
         }
@@ -65,10 +66,11 @@ fn sum_arithmetic_series(count: i128, first: i128, step: i128) -> i128 {
     (first + last) * count / 2
 }
 
-
 // Calculates the GCD of a list of numbers
 fn gcd_list(nums: &[u32]) -> u32 {
-    if nums.is_empty() { return 1; }
+    if nums.is_empty() {
+        return 1;
+    }
     let mut res = nums[0];
     for &n in &nums[1..] {
         res = gcd(res, n);
@@ -190,7 +192,9 @@ pub fn part_two(input: &str) -> i64 {
             // Union(A, B) = Sum(A) + Sum(B) - Sum(Intersection(A, B))
             // Intersection(Generated(A), Generated(B)) = Generated(GCD(A, B))
 
-            if maximals.is_empty() { continue; }
+            if maximals.is_empty() {
+                continue;
+            }
 
             // Generate all non-empty subsets of maximals using itertools
             // Apply Inclusion-Exclusion Principle (PIE) to avoid double counting
@@ -207,16 +211,23 @@ pub fn part_two(input: &str) -> i64 {
             for k in 1..=maximals.len() {
                 for subset in maximals.iter().combinations(k) {
                     // Convert Vec<&u32> to Vec<u32> and then to slice
-                    let subset_values: Vec<u32> = subset.into_iter().copied().collect();
+                    let subset_values: Vec<u32> =
+                        subset.into_iter().copied().collect();
                     let common_period = gcd_list(&subset_values);
 
                     // Calculate sum for this common period
-                    let current_sum = sum_generated_numbers(common_period, digits, start, end);
+                    let current_sum = sum_generated_numbers(
+                        common_period,
+                        digits,
+                        start,
+                        end,
+                    );
 
                     // Apply PIE: Add if subset size is odd, subtract if even
                     // This is because in PIE: + for single sets, - for pairwise intersections,
                     // + for triple intersections, and so on.
-                    if k % 2 == 1 { // Using k instead of subset.len() since k is the size
+                    if k % 2 == 1 {
+                        // Using k instead of subset.len() since k is the size
                         total_sum += current_sum;
                     } else {
                         total_sum -= current_sum;
