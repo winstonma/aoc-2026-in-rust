@@ -1,8 +1,6 @@
-use std::collections::{HashSet, VecDeque};
-// Import bitvec essentials for the grid
 use bitvec::prelude::*;
+use std::collections::VecDeque;
 
-// Define the Grid type using BitVec for memory efficiency
 type Grid = BitVec<usize, Lsb0>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -13,12 +11,10 @@ struct Shape {
     id: usize,
 }
 
-// A shape "baked" for a specific grid width, using linear indices.
-// Cleaned up to only contain necessary fields for optimization.
 #[derive(Debug, Clone)]
 struct BakedShape {
-    offsets: Vec<usize>, // Linear offsets: (r*w + c) relative to the top-left cell of the shape.
-    width: usize, // Only width is needed for the column boundary check (pos % w + shape.width > w).
+    offsets: Vec<usize>,
+    width: usize,
 }
 
 impl Shape {
@@ -93,7 +89,6 @@ impl Shape {
         }
     }
 
-    // Convert (r,c) shape to linear offsets for a specific grid width
     fn bake(&self, grid_width: usize) -> BakedShape {
         let offsets = self
             .cells
@@ -108,7 +103,7 @@ impl Shape {
 }
 
 fn get_all_variations(base: &Shape) -> Vec<Shape> {
-    let mut variations = HashSet::new();
+    let mut variations = std::collections::HashSet::new();
     let mut curr = base.clone();
     for _ in 0..4 {
         variations.insert(curr.clone());
@@ -120,207 +115,241 @@ fn get_all_variations(base: &Shape) -> Vec<Shape> {
     result
 }
 
-// Optimized Connectivity Check
-fn can_fit_remaining(
-    // Grid type changed to BitVec
-    grid: &Grid,
+/// Struct to encapsulate the state of a single tiling attempt,
+/// cleaning up the recursive function signature.
+struct TilingSolver {
     grid_width: usize,
     grid_height: usize,
-    needed_area: usize,
-    min_shape_size: usize,
-    start_search: usize,
-) -> bool {
-    // Use BitVec for visited tracking for memory efficiency
-    let mut visited: BitVec<usize, Lsb0> = bitvec![0; grid.len()];
-
-    let mut potentially_usable_area = 0;
-    let size = grid.len();
-
-    for i in start_search..size {
-        // Accessing grid[i] works on BitVec
-        if !grid[i] && !visited[i] {
-            let mut region_size = 0;
-            let mut queue = VecDeque::new();
-            queue.push_back(i);
-            visited.set(i, true);
-
-            while let Some(curr) = queue.pop_front() {
-                region_size += 1;
-                let r = curr / grid_width;
-                let c = curr % grid_width;
-
-                // Inline neighbors for speed
-                if r > 0 {
-                    let next = curr - grid_width;
-                    if !grid[next] && !visited[next] {
-                        visited.set(next, true);
-                        queue.push_back(next);
-                    }
-                }
-                if r < grid_height - 1 {
-                    let next = curr + grid_width;
-                    if !grid[next] && !visited[next] {
-                        visited.set(next, true);
-                        queue.push_back(next);
-                    }
-                }
-                if c > 0 {
-                    let next = curr - 1;
-                    if !grid[next] && !visited[next] {
-                        visited.set(next, true);
-                        queue.push_back(next);
-                    }
-                }
-                if c < grid_width - 1 {
-                    let next = curr + 1;
-                    if !grid[next] && !visited[next] {
-                        visited.set(next, true);
-                        queue.push_back(next);
-                    }
-                }
-            }
-
-            if region_size >= min_shape_size {
-                potentially_usable_area += region_size;
-            }
-        }
-    }
-
-    potentially_usable_area >= needed_area
+    grid: Grid,
+    scratch_visited: Grid, // Reused buffer for connectivity checks
 }
 
-fn solve(
-    grid_width: usize,
-    grid_height: usize,
-    // Grid type changed to &mut BitVec
-    grid: &mut Grid,
-    reqs: &[(usize, usize)], // (shape_id, size)
-    req_idx: usize,
-    variations_map: &Vec<Vec<BakedShape>>,
-    last_pos: usize,
-    last_var_idx: usize,
-    min_free_idx: usize,
-    current_empty_count: usize, // Optimization: Track empty cells
-) -> bool {
-    // Base case
-    if req_idx >= reqs.len() {
-        return true;
-    }
-
-    // --- Optimization 1: O(1) Area Pruning ---
-    let needed_area: usize =
-        reqs[req_idx..].iter().map(|(_, size)| size).sum();
-    if current_empty_count < needed_area {
-        return false;
-    }
-
-    // --- Optimization 2: Conditional Connectivity Pruning ---
-    // Only run expensive BFS if the "slack" (waste allowed) is small.
-    if current_empty_count - needed_area < 16 {
-        let min_shape_size = reqs.last().map(|x| x.1).unwrap_or(0);
-        if !can_fit_remaining(
-            grid,
+impl TilingSolver {
+    fn new(grid_width: usize, grid_height: usize) -> Self {
+        let size = grid_width * grid_height;
+        TilingSolver {
             grid_width,
             grid_height,
-            needed_area,
-            min_shape_size,
-            min_free_idx,
-        ) {
-            return false;
+            grid: BitVec::repeat(false, size),
+            scratch_visited: BitVec::repeat(false, size),
         }
     }
 
-    let (shape_id, shape_size) = reqs[req_idx];
-    let shapes = &variations_map[shape_id];
+    // Renamed and moved connectivity check into the solver struct
+    // Reuses the `scratch_visited` buffer
+    fn check_connectivity(
+        &mut self,
+        needed_area: usize,
+        min_shape_size: usize,
+        start_search: usize,
+    ) -> bool {
+        self.scratch_visited.fill(false);
+        let grid_width = self.grid_width;
+        let grid_height = self.grid_height;
+        let grid = &self.grid;
+        let visited = &mut self.scratch_visited;
+        let size = grid.len();
 
-    // Symmetry breaking
-    let same_as_prev = req_idx > 0 && reqs[req_idx - 1].0 == shape_id;
-    let start_pos_constraint = if same_as_prev { last_pos } else { 0 };
-    let start_scan = start_pos_constraint.max(min_free_idx);
-    let grid_len = grid.len();
+        let mut potentially_usable_area = 0;
 
-    for pos in start_scan..grid_len {
-        // Accessing grid[pos] works on BitVec
-        if grid[pos] {
-            continue;
+        for i in start_search..size {
+            if !grid[i] && !visited[i] {
+                let mut region_size = 0;
+                let mut queue = VecDeque::new();
+                queue.push_back(i);
+                visited.set(i, true);
+
+                while let Some(curr) = queue.pop_front() {
+                    region_size += 1;
+                    let r = curr / grid_width;
+                    let c = curr % grid_width;
+
+                    // FIX: Use Option to prevent calculating invalid indices (underflow)
+                    // before the condition is checked.
+                    let neighbors = [
+                        if r > 0 { Some(curr - grid_width) } else { None }, // UP
+                        if r < grid_height - 1 {
+                            Some(curr + grid_width)
+                        } else {
+                            None
+                        }, // DOWN
+                        if c > 0 { Some(curr - 1) } else { None }, // LEFT
+                        if c < grid_width - 1 {
+                            Some(curr + 1)
+                        } else {
+                            None
+                        }, // RIGHT
+                    ];
+
+                    for next in neighbors.into_iter().flatten() {
+                        if !grid[next] && !visited[next] {
+                            visited.set(next, true);
+                            queue.push_back(next);
+                        }
+                    }
+                }
+
+                if region_size >= min_shape_size {
+                    potentially_usable_area += region_size;
+                }
+            }
         }
 
-        let c = pos % grid_width;
+        potentially_usable_area >= needed_area
+    }
 
-        let start_v = if same_as_prev && pos == start_pos_constraint {
-            last_var_idx
-        } else {
-            0
-        };
+    // The main recursive solver logic
+    #[allow(clippy::too_many_arguments)]
+    fn _solve_recursive(
+        &mut self,
+        reqs: &[(usize, usize)],
+        req_idx: usize,
+        variations_map: &Vec<Vec<BakedShape>>,
+        last_pos: usize,
+        last_var_idx: usize,
+        min_free_idx: usize,
+        current_empty_count: usize,
+    ) -> bool {
+        if req_idx >= reqs.len() {
+            return true;
+        }
 
-        for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
-            // 1. Boundary Check (using pre-baked width)
-            if c + shape.width > grid_width {
+        let needed_area: usize =
+            reqs[req_idx..].iter().map(|(_, size)| size).sum();
+        if current_empty_count < needed_area {
+            return false;
+        }
+
+        let (shape_id, shape_size) = reqs[req_idx];
+        let grid_len = self.grid.len();
+        let grid_width = self.grid_width;
+
+        // --- Optimization: Fast Fail for Isolated Single Cells ---
+        let min_shape_size = reqs.last().map(|x| x.1).unwrap_or(0);
+        if min_shape_size > 1 && min_free_idx < grid_len {
+            let r = min_free_idx / grid_width;
+            let c = min_free_idx % grid_width;
+            let mut neighbors_free = 0;
+
+            // Accessing self.grid directly. Note: && short-circuits, so subtraction is safe here.
+            if r > 0 && !self.grid[min_free_idx - grid_width] {
+                neighbors_free += 1;
+            }
+            if r < self.grid_height - 1
+                && !self.grid[min_free_idx + grid_width]
+            {
+                neighbors_free += 1;
+            }
+            if c > 0 && !self.grid[min_free_idx - 1] {
+                neighbors_free += 1;
+            }
+            if c < grid_width - 1 && !self.grid[min_free_idx + 1] {
+                neighbors_free += 1;
+            }
+
+            if neighbors_free == 0 {
+                return false;
+            }
+        }
+
+        // --- Connectivity Pruning ---
+        if current_empty_count - needed_area < 16 {
+            // This is now a clean mutable borrow of self
+            if !self.check_connectivity(
+                needed_area,
+                min_shape_size,
+                min_free_idx,
+            ) {
+                return false;
+            }
+        }
+
+        let shapes = &variations_map[shape_id];
+        let same_as_prev = req_idx > 0 && reqs[req_idx - 1].0 == shape_id;
+        let start_pos_constraint = if same_as_prev { last_pos } else { 0 };
+        let start_scan = start_pos_constraint.max(min_free_idx);
+
+        for pos in start_scan..grid_len {
+            // Accessing self.grid directly
+            if self.grid[pos] {
                 continue;
             }
 
-            // Safety check for height/bottom boundary
-            // We use the last (largest) offset in the baked list.
-            if let Some(&max_offset) = shape.offsets.last() {
-                if pos + max_offset >= grid_len {
+            let c = pos % grid_width;
+
+            let start_v = if same_as_prev && pos == start_pos_constraint {
+                last_var_idx
+            } else {
+                0
+            };
+
+            for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
+                // 1. Boundary Check
+                if c + shape.width > grid_width {
                     continue;
                 }
-            } else {
-                continue; // Should not happen for valid shapes
-            }
 
-            // 2. Collision Check (Linearized and O(Shape Area))
-            let mut fits = true;
-            for &offset in &shape.offsets {
-                // Bounds check is implicitly handled by the outer loop and the safety check above
-                if grid[pos + offset] {
-                    fits = false;
-                    break;
-                }
-            }
-
-            if fits {
-                // 3. Place (Assignment grid[index] = value works on BitVec)
-                for &offset in &shape.offsets {
-                    grid.set(pos + offset, true);
-                }
-
-                // Update min_free_idx using optimized bitvec search
-                let next_min = if min_free_idx < grid_len {
-                    // Use BitSlice::first_zero() for word-level optimized search
-                    grid[min_free_idx..]
-                        .first_zero()
-                        .map(|idx| min_free_idx + idx)
-                        .unwrap_or(grid_len)
+                if let Some(&max_offset) = shape.offsets.last() {
+                    if pos + max_offset >= grid_len {
+                        continue;
+                    }
                 } else {
-                    grid_len
-                };
-
-                // 4. Recurse (using the updated empty cell count)
-                if solve(
-                    grid_width,
-                    grid_height,
-                    grid,
-                    reqs,
-                    req_idx + 1,
-                    variations_map,
-                    pos,
-                    v_idx,
-                    next_min,
-                    current_empty_count - shape_size,
-                ) {
-                    return true;
+                    continue;
                 }
 
-                // 5. Backtrack (Assignment grid[index] = value works on BitVec)
+                // 2. Collision Check
+                let mut fits = true;
                 for &offset in &shape.offsets {
-                    grid.set(pos + offset, false);
+                    // Accessing self.grid directly
+                    if self.grid[pos + offset] {
+                        fits = false;
+                        break;
+                    }
+                }
+
+                if fits {
+                    // 3. Place
+                    for &offset in &shape.offsets {
+                        // Accessing self.grid directly
+                        self.grid.set(pos + offset, true);
+                    }
+
+                    // Update min_free_idx
+                    let next_min = if min_free_idx < grid_len {
+                        // Accessing self.grid directly
+                        self.grid[min_free_idx..]
+                            .first_zero()
+                            .map(|idx| min_free_idx + idx)
+                            .unwrap_or(grid_len)
+                    } else {
+                        grid_len
+                    };
+
+                    // 4. Recurse
+                    // This is now a clean mutable borrow of self
+                    if self._solve_recursive(
+                        reqs,
+                        req_idx + 1,
+                        variations_map,
+                        pos,
+                        v_idx,
+                        next_min,
+                        current_empty_count - shape_size,
+                    ) {
+                        return true;
+                    }
+
+                    // 5. Backtrack
+                    for &offset in &shape.offsets {
+                        // Accessing self.grid directly
+                        self.grid.set(pos + offset, false);
+                    }
                 }
             }
         }
-    }
 
-    false
+        false
+    }
 }
 
 fn parse_input(
@@ -393,7 +422,6 @@ pub fn part_one(input: &str) -> i64 {
     let mut solved_count = 0;
 
     for (w, h, counts) in regions {
-        // Flatten requirements
         let mut requirements = Vec::new();
         for (s_id, &count) in counts.iter().enumerate() {
             if s_id < variations.len() {
@@ -406,24 +434,20 @@ pub fn part_one(input: &str) -> i64 {
                 }
             }
         }
-        // Critical Heuristic: Sort largest shapes first
+
         requirements
             .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
-        // Pre-bake shapes for THIS grid width
         let baked_variations: Vec<Vec<BakedShape>> = variations
             .iter()
             .map(|vars| vars.iter().map(|s| s.bake(w)).collect())
             .collect();
 
-        // Use BitVec::repeat(false, size) for efficient initialization
-        let mut grid: Grid = BitVec::repeat(false, w * h);
+        // Initialize the solver state for this region
+        let mut solver = TilingSolver::new(w, h);
         let total_cells = w * h;
 
-        if solve(
-            w,
-            h,
-            &mut grid,
+        if solver._solve_recursive(
             &requirements,
             0,
             &baked_variations,
@@ -435,7 +459,6 @@ pub fn part_one(input: &str) -> i64 {
             solved_count += 1;
         }
     }
-
     solved_count
 }
 
