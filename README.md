@@ -13,6 +13,7 @@ Part Two: 5856
 Duration: (69.409µs, 92.803µs)
 ```
 
+## Run all
 ```bash
 # Run all
 $ cargo run --release -- --time
