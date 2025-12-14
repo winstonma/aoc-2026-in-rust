@@ -8,7 +8,14 @@ Advent of Code 2025 in Rust
 ```bash
 # Run Day 1
 $ cargo run --release 1 --time
+Part One: 995
+Part Two: 5856
+Duration: (69.409µs, 92.803µs)
+```
 
+```bash
+# Run all
+$ cargo run --release -- --time
 --- Day 1: Secret Entrance ---
 Part One: 995
 Part Two: 5856
@@ -57,7 +64,7 @@ Duration: (163.383µs, 689.301µs)
 --- Day 10: Factory ---
 Part One: 399
 Part Two: 15633
-Duration: (8.875507ms, 20.726303ms)
+Duration: (672.5µs, 22.307373ms)
 
 --- Day 11: Reactor ---
 Part One: 786
