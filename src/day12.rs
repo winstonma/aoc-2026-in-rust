@@ -1,10 +1,9 @@
-use bitvec::prelude::*;
-use std::collections::VecDeque;
-
-type Grid = BitVec<usize, Lsb0>;
+// Using Vec<bool> instead of BitVec for faster random access (byte addressing vs bit twiddling).
+// For small grids common in tiling puzzles, the memory overhead is negligible, but CPU speedup is significant.
+type Grid = Vec<bool>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Shape {
+pub struct Shape {
     cells: Vec<(usize, usize)>,
     width: usize,
     height: usize,
@@ -12,12 +11,18 @@ struct Shape {
 }
 
 #[derive(Debug, Clone)]
-struct BakedShape {
+pub struct BakedShape {
     offsets: Vec<usize>,
     width: usize,
+    // Pre-calculate the max offset for fast bounds checking
+    max_offset: usize,
 }
 
 impl Shape {
+    pub fn size(&self) -> usize {
+        self.cells.len()
+    }
+
     fn new(rows: Vec<Vec<bool>>, id: usize) -> Self {
         let height = rows.len();
         let width = if height > 0 { rows[0].len() } else { 0 };
@@ -89,20 +94,22 @@ impl Shape {
         }
     }
 
-    fn bake(&self, grid_width: usize) -> BakedShape {
-        let offsets = self
+    pub fn bake(&self, grid_width: usize) -> BakedShape {
+        let offsets: Vec<usize> = self
             .cells
             .iter()
             .map(|&(r, c)| r * grid_width + c)
             .collect();
+        let max_offset = offsets.last().copied().unwrap_or(0);
         BakedShape {
             offsets,
             width: self.width,
+            max_offset,
         }
     }
 }
 
-fn get_all_variations(base: &Shape) -> Vec<Shape> {
+pub fn get_all_variations(base: &Shape) -> Vec<Shape> {
     let mut variations = std::collections::HashSet::new();
     let mut curr = base.clone();
     for _ in 0..4 {
@@ -111,86 +118,120 @@ fn get_all_variations(base: &Shape) -> Vec<Shape> {
         curr = curr.rotate();
     }
     let mut result: Vec<Shape> = variations.into_iter().collect();
+    // Deterministic sorting
     result.sort_by(|a, b| a.cells.cmp(&b.cells));
     result
 }
 
-/// Struct to encapsulate the state of a single tiling attempt,
-/// cleaning up the recursive function signature.
-struct TilingSolver {
+/// Context struct to hold immutable data shared across recursion
+struct SolverContext<'a> {
+    reqs: &'a [(usize, usize)],
+    variations: &'a [Vec<BakedShape>],
+}
+
+/// Solver struct encapsulating mutable state
+pub struct TilingSolver<'a> {
     grid_width: usize,
     grid_height: usize,
     grid: Grid,
-    scratch_visited: Grid, // Reused buffer for connectivity checks
+    visited: Vec<bool>, // Reused buffer for connectivity checks
+    queue: Vec<usize>,  // Reused buffer for DFS
+    ctx: SolverContext<'a>,
 }
 
-impl TilingSolver {
-    fn new(grid_width: usize, grid_height: usize) -> Self {
+impl<'a> TilingSolver<'a> {
+    pub fn new(
+        grid_width: usize,
+        grid_height: usize,
+        reqs: &'a [(usize, usize)],
+        variations: &'a [Vec<BakedShape>],
+    ) -> Self {
         let size = grid_width * grid_height;
         TilingSolver {
             grid_width,
             grid_height,
-            grid: BitVec::repeat(false, size),
-            scratch_visited: BitVec::repeat(false, size),
+            grid: vec![false; size],
+            visited: vec![false; size],
+            queue: Vec::with_capacity(size),
+            ctx: SolverContext { reqs, variations },
         }
     }
 
-    // Renamed and moved connectivity check into the solver struct
-    // Reuses the `scratch_visited` buffer
+    /// Checks if there is enough connected free space to fit the remaining requirements.
+    /// Uses DFS (Stack) with reused buffers for zero allocation.
     fn check_connectivity(
         &mut self,
         needed_area: usize,
         min_shape_size: usize,
         start_search: usize,
     ) -> bool {
-        self.scratch_visited.fill(false);
+        // Reset buffers
+        self.visited.fill(false);
+        self.queue.clear();
+
         let grid_width = self.grid_width;
         let grid_height = self.grid_height;
         let grid = &self.grid;
-        let visited = &mut self.scratch_visited;
         let size = grid.len();
 
         let mut potentially_usable_area = 0;
 
         for i in start_search..size {
-            if !grid[i] && !visited[i] {
+            // Find an unvisited empty cell
+            if !grid[i] && !self.visited[i] {
                 let mut region_size = 0;
-                let mut queue = VecDeque::new();
-                queue.push_back(i);
-                visited.set(i, true);
 
-                while let Some(curr) = queue.pop_front() {
+                // Start DFS
+                self.queue.push(i);
+                self.visited[i] = true;
+
+                while let Some(curr) = self.queue.pop() {
                     region_size += 1;
+
+                    // Neighbors logic
                     let r = curr / grid_width;
                     let c = curr % grid_width;
 
-                    // FIX: Use Option to prevent calculating invalid indices (underflow)
-                    // before the condition is checked.
-                    let neighbors = [
-                        if r > 0 { Some(curr - grid_width) } else { None }, // UP
-                        if r < grid_height - 1 {
-                            Some(curr + grid_width)
-                        } else {
-                            None
-                        }, // DOWN
-                        if c > 0 { Some(curr - 1) } else { None }, // LEFT
-                        if c < grid_width - 1 {
-                            Some(curr + 1)
-                        } else {
-                            None
-                        }, // RIGHT
-                    ];
-
-                    for next in neighbors.into_iter().flatten() {
-                        if !grid[next] && !visited[next] {
-                            visited.set(next, true);
-                            queue.push_back(next);
+                    // Check Up
+                    if r > 0 {
+                        let next = curr - grid_width;
+                        if !grid[next] && !self.visited[next] {
+                            self.visited[next] = true;
+                            self.queue.push(next);
+                        }
+                    }
+                    // Check Down
+                    if r < grid_height - 1 {
+                        let next = curr + grid_width;
+                        if !grid[next] && !self.visited[next] {
+                            self.visited[next] = true;
+                            self.queue.push(next);
+                        }
+                    }
+                    // Check Left
+                    if c > 0 {
+                        let next = curr - 1;
+                        if !grid[next] && !self.visited[next] {
+                            self.visited[next] = true;
+                            self.queue.push(next);
+                        }
+                    }
+                    // Check Right
+                    if c < grid_width - 1 {
+                        let next = curr + 1;
+                        if !grid[next] && !self.visited[next] {
+                            self.visited[next] = true;
+                            self.queue.push(next);
                         }
                     }
                 }
 
+                // Optimization: If we found enough area in this single region (or accumulated regions), return true
                 if region_size >= min_shape_size {
                     potentially_usable_area += region_size;
+                    if potentially_usable_area >= needed_area {
+                        return true;
+                    }
                 }
             }
         }
@@ -198,63 +239,58 @@ impl TilingSolver {
         potentially_usable_area >= needed_area
     }
 
-    // The main recursive solver logic
-    #[allow(clippy::too_many_arguments)]
-    fn _solve_recursive(
+    pub fn solve(&mut self, total_cells: usize) -> bool {
+        self.solve_recursive(0, 0, 0, 0, total_cells)
+    }
+
+    fn solve_recursive(
         &mut self,
-        reqs: &[(usize, usize)],
         req_idx: usize,
-        variations_map: &Vec<Vec<BakedShape>>,
         last_pos: usize,
         last_var_idx: usize,
         min_free_idx: usize,
         current_empty_count: usize,
     ) -> bool {
-        if req_idx >= reqs.len() {
+        if req_idx >= self.ctx.reqs.len() {
             return true;
         }
 
+        // Calculate remaining area needed
         let needed_area: usize =
-            reqs[req_idx..].iter().map(|(_, size)| size).sum();
+            self.ctx.reqs[req_idx..].iter().map(|(_, size)| size).sum();
         if current_empty_count < needed_area {
             return false;
         }
 
-        let (shape_id, shape_size) = reqs[req_idx];
+        let (shape_id, shape_size) = self.ctx.reqs[req_idx];
         let grid_len = self.grid.len();
         let grid_width = self.grid_width;
 
-        // --- Optimization: Fast Fail for Isolated Single Cells ---
-        let min_shape_size = reqs.last().map(|x| x.1).unwrap_or(0);
+        // --- Pruning: Isolated Single Cells ---
+        // If the smallest remaining piece is > 1, but we have an isolated single empty cell, we can't fill it.
+        // We check min_free_idx because that's the first available spot.
+        let min_shape_size = self.ctx.reqs.last().map(|x| x.1).unwrap_or(0);
+
         if min_shape_size > 1 && min_free_idx < grid_len {
             let r = min_free_idx / grid_width;
             let c = min_free_idx % grid_width;
-            let mut neighbors_free = 0;
 
-            // Accessing self.grid directly. Note: && short-circuits, so subtraction is safe here.
-            if r > 0 && !self.grid[min_free_idx - grid_width] {
-                neighbors_free += 1;
-            }
-            if r < self.grid_height - 1
-                && !self.grid[min_free_idx + grid_width]
-            {
-                neighbors_free += 1;
-            }
-            if c > 0 && !self.grid[min_free_idx - 1] {
-                neighbors_free += 1;
-            }
-            if c < grid_width - 1 && !self.grid[min_free_idx + 1] {
-                neighbors_free += 1;
-            }
+            let has_neighbor = (r > 0
+                && !self.grid[min_free_idx - grid_width])
+                || (r < self.grid_height - 1
+                    && !self.grid[min_free_idx + grid_width])
+                || (c > 0 && !self.grid[min_free_idx - 1])
+                || (c < grid_width - 1 && !self.grid[min_free_idx + 1]);
 
-            if neighbors_free == 0 {
+            if !has_neighbor {
                 return false;
             }
         }
 
-        // --- Connectivity Pruning ---
-        if current_empty_count - needed_area < 16 {
-            // This is now a clean mutable borrow of self
+        // --- Pruning: Connectivity Check ---
+        // Only run expensive flood fill when constraints are tight (e.g., slack < 20)
+        // This is a heuristic that can be tuned.
+        if current_empty_count.saturating_sub(needed_area) < 20 {
             if !self.check_connectivity(
                 needed_area,
                 min_shape_size,
@@ -264,19 +300,30 @@ impl TilingSolver {
             }
         }
 
-        let shapes = &variations_map[shape_id];
-        let same_as_prev = req_idx > 0 && reqs[req_idx - 1].0 == shape_id;
+        // Setup search range
+        let shapes = &self.ctx.variations[shape_id];
+        let same_as_prev =
+            req_idx > 0 && self.ctx.reqs[req_idx - 1].0 == shape_id;
         let start_pos_constraint = if same_as_prev { last_pos } else { 0 };
         let start_scan = start_pos_constraint.max(min_free_idx);
 
-        for pos in start_scan..grid_len {
-            // Accessing self.grid directly
+        // We can stop scanning when the shape can no longer physically fit in the remaining grid
+        // finding the max offset of all variations helps prune the loop end.
+        let global_max_offset =
+            shapes.iter().map(|s| s.max_offset).max().unwrap_or(0);
+        let max_valid_pos = if grid_len > global_max_offset {
+            grid_len - global_max_offset
+        } else {
+            0
+        };
+        let end_scan = max_valid_pos.min(grid_len);
+
+        for pos in start_scan..end_scan {
             if self.grid[pos] {
                 continue;
             }
 
             let c = pos % grid_width;
-
             let start_v = if same_as_prev && pos == start_pos_constraint {
                 last_var_idx
             } else {
@@ -284,53 +331,43 @@ impl TilingSolver {
             };
 
             for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
-                // 1. Boundary Check
+                // 1. Width boundary check
                 if c + shape.width > grid_width {
                     continue;
                 }
 
-                if let Some(&max_offset) = shape.offsets.last() {
-                    if pos + max_offset >= grid_len {
-                        continue;
-                    }
-                } else {
+                // 2. Grid bounds check (using precalculated max_offset)
+                if pos + shape.max_offset >= grid_len {
                     continue;
                 }
 
-                // 2. Collision Check
+                // 3. Collision check
                 let mut fits = true;
                 for &offset in &shape.offsets {
-                    // Accessing self.grid directly
-                    if self.grid[pos + offset] {
+                    // Safety: bounds checked above
+                    if unsafe { *self.grid.get_unchecked(pos + offset) } {
                         fits = false;
                         break;
                     }
                 }
 
                 if fits {
-                    // 3. Place
+                    // Place shape
                     for &offset in &shape.offsets {
-                        // Accessing self.grid directly
-                        self.grid.set(pos + offset, true);
+                        unsafe {
+                            *self.grid.get_unchecked_mut(pos + offset) = true;
+                        }
                     }
 
-                    // Update min_free_idx
-                    let next_min = if min_free_idx < grid_len {
-                        // Accessing self.grid directly
-                        self.grid[min_free_idx..]
-                            .first_zero()
-                            .map(|idx| min_free_idx + idx)
-                            .unwrap_or(grid_len)
-                    } else {
-                        grid_len
-                    };
+                    // Find next min_free_idx efficiently
+                    let mut next_min = min_free_idx;
+                    while next_min < grid_len && self.grid[next_min] {
+                        next_min += 1;
+                    }
 
-                    // 4. Recurse
-                    // This is now a clean mutable borrow of self
-                    if self._solve_recursive(
-                        reqs,
+                    // Recurse
+                    if self.solve_recursive(
                         req_idx + 1,
-                        variations_map,
                         pos,
                         v_idx,
                         next_min,
@@ -339,10 +376,12 @@ impl TilingSolver {
                         return true;
                     }
 
-                    // 5. Backtrack
+                    // Backtrack
                     for &offset in &shape.offsets {
-                        // Accessing self.grid directly
-                        self.grid.set(pos + offset, false);
+                        unsafe {
+                            *self.grid.get_unchecked_mut(pos + offset) =
+                                false;
+                        }
                     }
                 }
             }
@@ -352,7 +391,7 @@ impl TilingSolver {
     }
 }
 
-fn parse_input(
+pub fn parse_input(
     input: &str,
 ) -> (Vec<Vec<Shape>>, Vec<(usize, usize, Vec<usize>)>) {
     let parts: Vec<&str> = input.split("\n\n").collect();
@@ -435,6 +474,7 @@ pub fn part_one(input: &str) -> i64 {
             }
         }
 
+        // Sort largest pieces first (First-Fail Principle)
         requirements
             .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -443,19 +483,11 @@ pub fn part_one(input: &str) -> i64 {
             .map(|vars| vars.iter().map(|s| s.bake(w)).collect())
             .collect();
 
-        // Initialize the solver state for this region
-        let mut solver = TilingSolver::new(w, h);
+        let mut solver =
+            TilingSolver::new(w, h, &requirements, &baked_variations);
         let total_cells = w * h;
 
-        if solver._solve_recursive(
-            &requirements,
-            0,
-            &baked_variations,
-            0,
-            0,
-            0,
-            total_cells,
-        ) {
+        if solver.solve(total_cells) {
             solved_count += 1;
         }
     }
