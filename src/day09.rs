@@ -48,8 +48,6 @@ pub fn part_two(input: &str) -> i64 {
         ys.iter().enumerate().map(|(i, &y)| (y, i)).collect();
 
     // 2. Pre-compute Point Data
-    // We store the grid indices (xi, yi) alongside the raw coordinates (x, y)
-    // This eliminates HashMap lookups in the hot loop later.
     struct PointData {
         xi: usize,
         yi: usize,
@@ -76,8 +74,6 @@ pub fn part_two(input: &str) -> i64 {
     let mut invalid_grid = Grid::init(w, h, 1u8);
 
     // 3. Optimized Grid Construction (Inverted Scanline)
-    // Instead of scanning every row and filtering all edges (O(H * N)),
-    // we iterate edges and mark the rows they cover (O(N * Avg_Edge_Height)).
     let edges = red_tiles
         .iter()
         .chain(red_tiles.first())
@@ -87,27 +83,25 @@ pub fn part_two(input: &str) -> i64 {
     let mut row_intersections: Vec<Vec<usize>> = vec![vec![]; h];
 
     for (p1, p2) in edges {
-        // We only care about vertical edges for the even-odd rule
         if p1.0 == p2.0 {
             let (y_min, y_max) = (p1.1.min(p2.1), p1.1.max(p2.1));
             let x = p1.0;
-            let xi = x_map[&x]; // Grid X index
+            let xi = x_map[&x];
 
-            // Find the range of grid rows this edge covers
             let yi_start = y_map[&y_min];
             let yi_end = y_map[&y_max];
 
-            // Add this vertical line to all relevant rows
-            for j in yi_start..yi_end {
-                row_intersections[j].push(xi);
+            // FIXED: Using iterator instead of range loop to address clippy::needless_range_loop
+            for row_list in
+                row_intersections.iter_mut().take(yi_end).skip(yi_start)
+            {
+                row_list.push(xi);
             }
         }
     }
 
-    // Process rows to fill the grid
     for j in 0..h {
         row_intersections[j].sort_unstable();
-        // Fill space between pairs of vertical lines
         for chunk in row_intersections[j].chunks_exact(2) {
             if let [start_xi, end_xi] = chunk {
                 for xi in *start_xi..*end_xi {
@@ -117,7 +111,7 @@ pub fn part_two(input: &str) -> i64 {
         }
     }
 
-    // 4. Build 2D Prefix Sum (using i32 to save space/time, assuming grid fits in RAM)
+    // 4. Build 2D Prefix Sum
     let mut prefix = Grid::init(w + 1, h + 1, 0i32);
     for x in 0..w {
         for y in 0..h {
@@ -131,22 +125,16 @@ pub fn part_two(input: &str) -> i64 {
     // 5. Single-threaded Pair Check
     let mut max_area = 0;
 
-    // Check all pairs (i, j) where i < j
-    for i in 0..points.len() {
-        let p1 = &points[i];
-
-        for j in (i + 1)..points.len() {
-            let p2 = &points[j];
-
+    for (i, p1) in points.iter().enumerate() {
+        // FIXED: Using iterator instead of range loop for the inner pair check
+        for p2 in points.iter().skip(i + 1) {
             if p1.x == p2.x || p1.y == p2.y {
                 continue;
             }
 
-            // Using pre-computed indices (Direct Access)
             let (xi1, xi2) = (p1.xi.min(p2.xi), p1.xi.max(p2.xi));
             let (yi1, yi2) = (p1.yi.min(p2.yi), p1.yi.max(p2.yi));
 
-            // Sum of invalid blocks in rectangle
             let invalid_count =
                 prefix[(xi2, yi2)] - prefix[(xi1, yi2)] - prefix[(xi2, yi1)]
                     + prefix[(xi1, yi1)];

@@ -30,8 +30,6 @@ pub fn part_two(input: &str) -> i64 {
 
             // We need to find the combination of 12 digits that forms the largest possible number
             // The algorithm is to greedily pick the largest possible digit at each position
-            // For each position in the result, we look ahead to see where we can still pick
-            // enough remaining digits to fill our target of 12 digits
             let mut result = String::new();
             let mut start_idx = 0usize; // Start searching from this index
             let mut to_pick = 12; // Number of digits still to pick
@@ -40,20 +38,27 @@ pub fn part_two(input: &str) -> i64 {
                 // We must leave at least (to_pick - 1) digits to the right
                 // So the latest position we can pick from is at index (bytes.len() - to_pick)
                 let max_possible_end = bytes.len() - to_pick;
+
                 let mut max_digit = b'0';
                 let mut max_pos = start_idx;
 
-                // Find the largest digit within the valid range [start_idx, max_possible_end]
-                for i in start_idx..=max_possible_end {
-                    if bytes[i] > max_digit {
-                        max_digit = bytes[i];
+                // Use an iterator to find the maximum digit in the valid range
+                // This resolves the clippy::needless_range_loop warning
+                for (i, &byte) in bytes
+                    .iter()
+                    .enumerate()
+                    .take(max_possible_end + 1)
+                    .skip(start_idx)
+                {
+                    if byte > max_digit {
+                        max_digit = byte;
                         max_pos = i;
                     }
                 }
 
                 // Add the largest digit to our result
                 result.push(max_digit as char);
-                // Move start index to after the selected digit (greedily exclude previous digits)
+                // Move start index to after the selected digit
                 start_idx = max_pos + 1;
                 to_pick -= 1;
             }

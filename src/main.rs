@@ -57,9 +57,10 @@ fn main() {
 }
 
 // Function to run a specific day's puzzle.
+// Changed &Vec to &[] to follow Clippy's recommendation (clippy::ptr_arg).
 fn run_day(
-    puzzles: &Vec<(&str, SolverFn, SolverFn)>, // Vector of puzzle definitions.
-    filename: &str,                            // Filename for the input.
+    puzzles: &[(&str, SolverFn, SolverFn)], // Slice of puzzle definitions.
+    filename: &str,                         // Filename for the input.
     show_time: bool, // Flag to display execution times.
     day: usize,      // The day to run.
 ) {

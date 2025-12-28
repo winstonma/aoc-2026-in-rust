@@ -81,11 +81,8 @@ fn parse_graph(input: &str) -> (Vec<Vec<usize>>, HashMap<String, usize>) {
                 id
             };
 
-        let connected_nodes: Vec<String> = parts[1]
-            .trim()
-            .split_whitespace()
-            .map(|s| s.to_string())
-            .collect();
+        let connected_nodes: Vec<String> =
+            parts[1].split_whitespace().map(|s| s.to_string()).collect();
 
         raw_edges.push((source_node_id, connected_nodes));
     }

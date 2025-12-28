@@ -1,6 +1,9 @@
-// Using Vec<bool> instead of BitVec for faster random access (byte addressing vs bit twiddling).
-// For small grids common in tiling puzzles, the memory overhead is negligible, but CPU speedup is significant.
+use std::collections::HashSet;
+
+// Using Vec<bool> instead of BitVec for faster random access.
 type Grid = Vec<bool>;
+type ShapeVariations = Vec<Vec<Shape>>;
+type RegionData = Vec<(usize, usize, Vec<usize>)>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shape {
@@ -14,7 +17,6 @@ pub struct Shape {
 pub struct BakedShape {
     offsets: Vec<usize>,
     width: usize,
-    // Pre-calculate the max offset for fast bounds checking
     max_offset: usize,
 }
 
@@ -25,15 +27,19 @@ impl Shape {
 
     fn new(rows: Vec<Vec<bool>>, id: usize) -> Self {
         let height = rows.len();
-        let width = if height > 0 { rows[0].len() } else { 0 };
-        let mut cells = Vec::new();
-        for r in 0..height {
-            for c in 0..width {
-                if rows[r][c] {
-                    cells.push((r, c));
-                }
-            }
-        }
+        let width = rows.first().map_or(0, |r| r.len());
+
+        let cells = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(r, row)| {
+                row.iter()
+                    .enumerate()
+                    .filter(|&(_, &filled)| filled)
+                    .map(move |(c, _)| (r, c))
+            })
+            .collect();
+
         let mut s = Shape {
             cells,
             width,
@@ -44,11 +50,12 @@ impl Shape {
     }
 
     fn rotate(&self) -> Shape {
-        let mut new_cells = Vec::new();
-        for &(r, c) in &self.cells {
-            new_cells.push((c, self.height - 1 - r));
-        }
-        new_cells.sort_unstable();
+        let new_cells: Vec<_> = self
+            .cells
+            .iter()
+            .map(|&(r, c)| (c, self.height - 1 - r))
+            .collect();
+
         let mut s = Shape {
             cells: new_cells,
             width: self.height,
@@ -59,11 +66,12 @@ impl Shape {
     }
 
     fn flip(&self) -> Shape {
-        let mut new_cells = Vec::new();
-        for &(r, c) in &self.cells {
-            new_cells.push((r, self.width - 1 - c));
-        }
-        new_cells.sort_unstable();
+        let new_cells: Vec<_> = self
+            .cells
+            .iter()
+            .map(|&(r, c)| (r, self.width - 1 - c))
+            .collect();
+
         let mut s = Shape {
             cells: new_cells,
             width: self.width,
@@ -77,15 +85,21 @@ impl Shape {
         if self.cells.is_empty() {
             return self.clone();
         }
+
         let min_r = self.cells.iter().map(|c| c.0).min().unwrap();
         let min_c = self.cells.iter().map(|c| c.1).min().unwrap();
-        let mut new_cells = Vec::new();
-        for &(r, c) in &self.cells {
-            new_cells.push((r - min_r, c - min_c));
-        }
+
+        let mut new_cells: Vec<_> = self
+            .cells
+            .iter()
+            .map(|&(r, c)| (r - min_r, c - min_c))
+            .collect();
+
         new_cells.sort_unstable();
+
         let max_r = new_cells.iter().map(|c| c.0).max().unwrap();
         let max_c = new_cells.iter().map(|c| c.1).max().unwrap();
+
         Shape {
             cells: new_cells,
             width: max_c + 1,
@@ -101,6 +115,7 @@ impl Shape {
             .map(|&(r, c)| r * grid_width + c)
             .collect();
         let max_offset = offsets.last().copied().unwrap_or(0);
+
         BakedShape {
             offsets,
             width: self.width,
@@ -110,32 +125,29 @@ impl Shape {
 }
 
 pub fn get_all_variations(base: &Shape) -> Vec<Shape> {
-    let mut variations = std::collections::HashSet::new();
+    let mut variations = HashSet::new();
     let mut curr = base.clone();
     for _ in 0..4 {
         variations.insert(curr.clone());
         variations.insert(curr.flip());
         curr = curr.rotate();
     }
-    let mut result: Vec<Shape> = variations.into_iter().collect();
-    // Deterministic sorting
+    let mut result: Vec<_> = variations.into_iter().collect();
     result.sort_by(|a, b| a.cells.cmp(&b.cells));
     result
 }
 
-/// Context struct to hold immutable data shared across recursion
 struct SolverContext<'a> {
     reqs: &'a [(usize, usize)],
     variations: &'a [Vec<BakedShape>],
 }
 
-/// Solver struct encapsulating mutable state
 pub struct TilingSolver<'a> {
     grid_width: usize,
     grid_height: usize,
     grid: Grid,
-    visited: Vec<bool>, // Reused buffer for connectivity checks
-    queue: Vec<usize>,  // Reused buffer for DFS
+    visited: Vec<bool>,
+    queue: Vec<usize>,
     ctx: SolverContext<'a>,
 }
 
@@ -157,76 +169,44 @@ impl<'a> TilingSolver<'a> {
         }
     }
 
-    /// Checks if there is enough connected free space to fit the remaining requirements.
-    /// Uses DFS (Stack) with reused buffers for zero allocation.
     fn check_connectivity(
         &mut self,
         needed_area: usize,
         min_shape_size: usize,
         start_search: usize,
     ) -> bool {
-        // Reset buffers
         self.visited.fill(false);
         self.queue.clear();
 
-        let grid_width = self.grid_width;
-        let grid_height = self.grid_height;
-        let grid = &self.grid;
-        let size = grid.len();
-
         let mut potentially_usable_area = 0;
 
-        for i in start_search..size {
-            // Find an unvisited empty cell
-            if !grid[i] && !self.visited[i] {
+        for i in start_search..self.grid.len() {
+            if !self.grid[i] && !self.visited[i] {
                 let mut region_size = 0;
-
-                // Start DFS
                 self.queue.push(i);
                 self.visited[i] = true;
 
                 while let Some(curr) = self.queue.pop() {
                     region_size += 1;
+                    let r = curr / self.grid_width;
+                    let c = curr % self.grid_width;
 
-                    // Neighbors logic
-                    let r = curr / grid_width;
-                    let c = curr % grid_width;
+                    let neighbors = [
+                        (r > 0).then(|| curr - self.grid_width),
+                        (r < self.grid_height - 1)
+                            .then(|| curr + self.grid_width),
+                        (c > 0).then(|| curr - 1),
+                        (c < self.grid_width - 1).then(|| curr + 1),
+                    ];
 
-                    // Check Up
-                    if r > 0 {
-                        let next = curr - grid_width;
-                        if !grid[next] && !self.visited[next] {
-                            self.visited[next] = true;
-                            self.queue.push(next);
-                        }
-                    }
-                    // Check Down
-                    if r < grid_height - 1 {
-                        let next = curr + grid_width;
-                        if !grid[next] && !self.visited[next] {
-                            self.visited[next] = true;
-                            self.queue.push(next);
-                        }
-                    }
-                    // Check Left
-                    if c > 0 {
-                        let next = curr - 1;
-                        if !grid[next] && !self.visited[next] {
-                            self.visited[next] = true;
-                            self.queue.push(next);
-                        }
-                    }
-                    // Check Right
-                    if c < grid_width - 1 {
-                        let next = curr + 1;
-                        if !grid[next] && !self.visited[next] {
+                    for next in neighbors.into_iter().flatten() {
+                        if !self.grid[next] && !self.visited[next] {
                             self.visited[next] = true;
                             self.queue.push(next);
                         }
                     }
                 }
 
-                // Optimization: If we found enough area in this single region (or accumulated regions), return true
                 if region_size >= min_shape_size {
                     potentially_usable_area += region_size;
                     if potentially_usable_area >= needed_area {
@@ -235,7 +215,6 @@ impl<'a> TilingSolver<'a> {
                 }
             }
         }
-
         potentially_usable_area >= needed_area
     }
 
@@ -255,117 +234,90 @@ impl<'a> TilingSolver<'a> {
             return true;
         }
 
-        // Calculate remaining area needed
         let needed_area: usize =
-            self.ctx.reqs[req_idx..].iter().map(|(_, size)| size).sum();
+            self.ctx.reqs[req_idx..].iter().map(|(_, s)| s).sum();
         if current_empty_count < needed_area {
             return false;
         }
 
         let (shape_id, shape_size) = self.ctx.reqs[req_idx];
         let grid_len = self.grid.len();
-        let grid_width = self.grid_width;
-
-        // --- Pruning: Isolated Single Cells ---
-        // If the smallest remaining piece is > 1, but we have an isolated single empty cell, we can't fill it.
-        // We check min_free_idx because that's the first available spot.
         let min_shape_size = self.ctx.reqs.last().map(|x| x.1).unwrap_or(0);
 
+        // Isolated Single Cell Pruning
         if min_shape_size > 1 && min_free_idx < grid_len {
-            let r = min_free_idx / grid_width;
-            let c = min_free_idx % grid_width;
-
+            let r = min_free_idx / self.grid_width;
+            let c = min_free_idx % self.grid_width;
             let has_neighbor = (r > 0
-                && !self.grid[min_free_idx - grid_width])
+                && !self.grid[min_free_idx - self.grid_width])
                 || (r < self.grid_height - 1
-                    && !self.grid[min_free_idx + grid_width])
+                    && !self.grid[min_free_idx + self.grid_width])
                 || (c > 0 && !self.grid[min_free_idx - 1])
-                || (c < grid_width - 1 && !self.grid[min_free_idx + 1]);
+                || (c < self.grid_width - 1 && !self.grid[min_free_idx + 1]);
 
             if !has_neighbor {
                 return false;
             }
         }
 
-        // --- Pruning: Connectivity Check ---
-        // Only run expensive flood fill when constraints are tight (e.g., slack < 20)
-        // This is a heuristic that can be tuned.
-        if current_empty_count.saturating_sub(needed_area) < 20 {
-            if !self.check_connectivity(
+        // Connectivity Pruning
+        if current_empty_count.saturating_sub(needed_area) < 20
+            && !self.check_connectivity(
                 needed_area,
                 min_shape_size,
                 min_free_idx,
-            ) {
-                return false;
-            }
+            )
+        {
+            return false;
         }
 
-        // Setup search range
         let shapes = &self.ctx.variations[shape_id];
         let same_as_prev =
             req_idx > 0 && self.ctx.reqs[req_idx - 1].0 == shape_id;
-        let start_pos_constraint = if same_as_prev { last_pos } else { 0 };
-        let start_scan = start_pos_constraint.max(min_free_idx);
+        let start_scan =
+            (if same_as_prev { last_pos } else { 0 }).max(min_free_idx);
 
-        // We can stop scanning when the shape can no longer physically fit in the remaining grid
-        // finding the max offset of all variations helps prune the loop end.
         let global_max_offset =
             shapes.iter().map(|s| s.max_offset).max().unwrap_or(0);
-        let max_valid_pos = if grid_len > global_max_offset {
-            grid_len - global_max_offset
-        } else {
-            0
-        };
-        let end_scan = max_valid_pos.min(grid_len);
+        let end_scan =
+            grid_len.saturating_sub(global_max_offset).min(grid_len);
 
         for pos in start_scan..end_scan {
             if self.grid[pos] {
                 continue;
             }
 
-            let c = pos % grid_width;
-            let start_v = if same_as_prev && pos == start_pos_constraint {
+            let c = pos % self.grid_width;
+            let start_v = if same_as_prev && pos == last_pos {
                 last_var_idx
             } else {
                 0
             };
 
             for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
-                // 1. Width boundary check
-                if c + shape.width > grid_width {
+                if c + shape.width > self.grid_width
+                    || pos + shape.max_offset >= grid_len
+                {
                     continue;
                 }
 
-                // 2. Grid bounds check (using precalculated max_offset)
-                if pos + shape.max_offset >= grid_len {
-                    continue;
-                }
-
-                // 3. Collision check
-                let mut fits = true;
-                for &offset in &shape.offsets {
-                    // Safety: bounds checked above
-                    if unsafe { *self.grid.get_unchecked(pos + offset) } {
-                        fits = false;
-                        break;
-                    }
-                }
-
-                if fits {
-                    // Place shape
-                    for &offset in &shape.offsets {
+                if shape
+                    .offsets
+                    .iter()
+                    .all(|&o| unsafe { !*self.grid.get_unchecked(pos + o) })
+                {
+                    // Place
+                    for &o in &shape.offsets {
                         unsafe {
-                            *self.grid.get_unchecked_mut(pos + offset) = true;
+                            *self.grid.get_unchecked_mut(pos + o) = true;
                         }
                     }
 
-                    // Find next min_free_idx efficiently
                     let mut next_min = min_free_idx;
                     while next_min < grid_len && self.grid[next_min] {
                         next_min += 1;
                     }
 
-                    // Recurse
                     if self.solve_recursive(
                         req_idx + 1,
                         pos,
@@ -377,81 +329,63 @@ impl<'a> TilingSolver<'a> {
                     }
 
                     // Backtrack
-                    for &offset in &shape.offsets {
+                    for &o in &shape.offsets {
                         unsafe {
-                            *self.grid.get_unchecked_mut(pos + offset) =
-                                false;
+                            *self.grid.get_unchecked_mut(pos + o) = false;
                         }
                     }
                 }
             }
         }
-
         false
     }
 }
 
-pub fn parse_input(
-    input: &str,
-) -> (Vec<Vec<Shape>>, Vec<(usize, usize, Vec<usize>)>) {
-    let parts: Vec<&str> = input.split("\n\n").collect();
-    let mut shapes_raw = Vec::new();
-    let mut regions_raw = "";
-
-    for p in parts {
-        let first_line = p.lines().next().unwrap_or("");
-        if first_line.contains("x")
-            && first_line.contains(":")
-            && !first_line.contains("#")
-        {
-            regions_raw = p;
-        } else {
-            shapes_raw.push(p);
-        }
-    }
-
+pub fn parse_input(input: &str) -> (ShapeVariations, RegionData) {
     let mut shape_variations = Vec::new();
-    for s_str in shapes_raw {
-        let lines: Vec<&str> = s_str.lines().collect();
-        if lines.len() < 2 {
-            continue;
-        }
-        let mut grid = Vec::new();
-        for line in lines.iter().skip(1) {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let row: Vec<bool> = line.chars().map(|c| c == '#').collect();
-            grid.push(row);
-        }
-        if grid.is_empty() {
-            continue;
-        }
-        let id = shape_variations.len();
-        let base = Shape::new(grid, id);
-        let vars = get_all_variations(&base);
-        shape_variations.push(vars);
-    }
-
     let mut regions = Vec::new();
-    for line in regions_raw.lines() {
-        let line = line.trim();
-        if line.is_empty() {
+
+    for block in input.split("\n\n") {
+        let lines: Vec<_> =
+            block.lines().filter(|l| !l.trim().is_empty()).collect();
+        if lines.is_empty() {
             continue;
         }
-        let parts: Vec<&str> = line.split(':').collect();
-        if parts.len() < 2 {
-            continue;
+
+        let header = lines[0];
+        if header.contains('x')
+            && header.contains(':')
+            && !header.contains('#')
+        {
+            for line in lines {
+                let parts: Vec<_> = line.split(':').collect();
+                if parts.len() < 2 {
+                    continue;
+                }
+                let dim: Vec<usize> = parts[0]
+                    .split('x')
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                let counts: Vec<usize> = parts[1]
+                    .split_whitespace()
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                if dim.len() == 2 {
+                    regions.push((dim[0], dim[1], counts));
+                }
+            }
+        } else {
+            let grid: Vec<Vec<bool>> = lines
+                .iter()
+                .skip(1)
+                .map(|l| l.chars().map(|c| c == '#').collect())
+                .collect();
+            if !grid.is_empty() {
+                let id = shape_variations.len();
+                shape_variations
+                    .push(get_all_variations(&Shape::new(grid, id)));
+            }
         }
-        let dim_parts: Vec<&str> = parts[0].split('x').collect();
-        let width = dim_parts[0].parse().unwrap();
-        let height = dim_parts[1].parse().unwrap();
-        let count_parts: Vec<&str> = parts[1].split_whitespace().collect();
-        let mut counts = Vec::new();
-        for c in count_parts {
-            counts.push(c.parse().unwrap());
-        }
-        regions.push((width, height, counts));
     }
     (shape_variations, regions)
 }
@@ -463,18 +397,14 @@ pub fn part_one(input: &str) -> i64 {
     for (w, h, counts) in regions {
         let mut requirements = Vec::new();
         for (s_id, &count) in counts.iter().enumerate() {
-            if s_id < variations.len() {
-                let size = variations[s_id]
-                    .first()
-                    .map(|s| s.cells.len())
-                    .unwrap_or(0);
+            if let Some(vars) = variations.get(s_id) {
+                let size = vars.first().map_or(0, |s| s.cells.len());
                 for _ in 0..count {
                     requirements.push((s_id, size));
                 }
             }
         }
 
-        // Sort largest pieces first (First-Fail Principle)
         requirements
             .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -485,9 +415,7 @@ pub fn part_one(input: &str) -> i64 {
 
         let mut solver =
             TilingSolver::new(w, h, &requirements, &baked_variations);
-        let total_cells = w * h;
-
-        if solver.solve(total_cells) {
+        if solver.solve(w * h) {
             solved_count += 1;
         }
     }

@@ -32,11 +32,12 @@ fn parse_ranges(input: &str) -> Vec<(i64, i64)> {
 /// - Period 3 is NOT maximal (since 6 is a multiple of 3)
 /// - Period 4 IS maximal (no other valid period is a multiple of 4)
 /// - Period 6 IS NOT maximal (it's a multiple of 2 and 3)
+///
 /// So the maximal periods are {4,6}
 fn find_maximal_periods(digits: u32) -> Vec<u32> {
     let mut proper_divisors = Vec::new();
     for l in 1..=(digits / 2) {
-        if digits % l == 0 {
+        if digits.is_multiple_of(l) {
             proper_divisors.push(l);
         }
     }
@@ -45,8 +46,9 @@ fn find_maximal_periods(digits: u32) -> Vec<u32> {
     // In other words, p is maximal if there does NOT exist a q in the list such that q != p and q % p == 0
     let mut maximal_periods = Vec::new();
     for &p in &proper_divisors {
-        let is_divided_by_another =
-            proper_divisors.iter().any(|&q| q != p && q % p == 0);
+        let is_divided_by_another = proper_divisors
+            .iter()
+            .any(|&q| q != p && q.is_multiple_of(p));
         if !is_divided_by_another {
             maximal_periods.push(p);
         }
@@ -90,7 +92,7 @@ fn sum_generated_numbers(
     range_start: i64,
     range_end: i64,
 ) -> i128 {
-    if period_length == 0 || total_digits % period_length != 0 {
+    if period_length == 0 || !total_digits.is_multiple_of(period_length) {
         return 0;
     }
 
@@ -155,7 +157,7 @@ pub fn part_one(input: &str) -> i64 {
         let end_len = end.to_string().len() as u32;
 
         for digits in start_len..=end_len {
-            if digits % 2 != 0 {
+            if !digits.is_multiple_of(2) {
                 continue;
             }
             // For Part 1: "sequence repeated exactly twice"
