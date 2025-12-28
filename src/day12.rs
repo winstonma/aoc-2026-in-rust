@@ -426,14 +426,31 @@ pub fn part_one(input: &str) -> i64 {
         for (s_id, &count) in counts.iter().enumerate() {
             if let Some(vars) = variations.get(s_id) {
                 let size = vars.first().map_or(0, |s| s.cells.len());
+                let var_count = vars.len();
+                // Scarcity/Constraint metric:
+                // We want to prioritize shapes that are large AND have few variations.
+                // Ranking = size / var_count (higher is more constrained)
+                // Or simply size - var_count. Let's try size * (10 - var_count) to weight size heavily
+                // but use var_count as a significant tiebreaker or modifier.
+                let constraint_score = size * (9 - var_count);
                 for _ in 0..count {
-                    requirements.push((s_id, size));
+                    requirements.push((s_id, size, constraint_score));
                 }
             }
         }
 
-        requirements
-            .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        // Sort by the constraint score descending.
+        requirements.sort_by(|a, b| {
+            b.2.cmp(&a.2)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        // Strip the score for the solver
+        let solver_reqs: Vec<(usize, usize)> = requirements
+            .into_iter()
+            .map(|(id, size, _)| (id, size))
+            .collect();
 
         let baked_variations: Vec<Vec<BakedShape>> = variations
             .iter()
@@ -441,7 +458,7 @@ pub fn part_one(input: &str) -> i64 {
             .collect();
 
         let mut solver =
-            TilingSolver::new(w, h, &requirements, &baked_variations);
+            TilingSolver::new(w, h, &solver_reqs, &baked_variations);
         if solver.solve(w * h) {
             solved_count += 1;
         }
