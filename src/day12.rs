@@ -140,6 +140,9 @@ pub fn get_all_variations(base: &Shape) -> Vec<Shape> {
 struct SolverContext<'a> {
     reqs: &'a [(usize, usize)],
     variations: &'a [Vec<BakedShape>],
+    // Precomputed values to avoid re-calculation in recursion
+    needed_areas: Vec<usize>,
+    max_offsets: Vec<usize>,
 }
 
 pub struct TilingSolver<'a> {
@@ -159,13 +162,33 @@ impl<'a> TilingSolver<'a> {
         variations: &'a [Vec<BakedShape>],
     ) -> Self {
         let size = grid_width * grid_height;
+
+        // Pre-calculate needed areas for each step of recursion
+        let mut needed_areas = vec![0; reqs.len() + 1];
+        let mut total = 0;
+        for i in (0..reqs.len()).rev() {
+            total += reqs[i].1;
+            needed_areas[i] = total;
+        }
+
+        // Pre-calculate max offsets for each shape variation set
+        let max_offsets = variations
+            .iter()
+            .map(|vars| vars.iter().map(|v| v.max_offset).max().unwrap_or(0))
+            .collect();
+
         TilingSolver {
             grid_width,
             grid_height,
             grid: vec![false; size],
             visited: vec![false; size],
             queue: Vec::with_capacity(size),
-            ctx: SolverContext { reqs, variations },
+            ctx: SolverContext {
+                reqs,
+                variations,
+                needed_areas,
+                max_offsets,
+            },
         }
     }
 
@@ -234,8 +257,8 @@ impl<'a> TilingSolver<'a> {
             return true;
         }
 
-        let needed_area: usize =
-            self.ctx.reqs[req_idx..].iter().map(|(_, s)| s).sum();
+        // Efficiency: Use precomputed needed_area instead of .sum()
+        let needed_area = self.ctx.needed_areas[req_idx];
         if current_empty_count < needed_area {
             return false;
         }
@@ -248,6 +271,8 @@ impl<'a> TilingSolver<'a> {
         if min_shape_size > 1 && min_free_idx < grid_len {
             let r = min_free_idx / self.grid_width;
             let c = min_free_idx % self.grid_width;
+
+            // Inline neighbor check to avoid overhead
             let has_neighbor = (r > 0
                 && !self.grid[min_free_idx - self.grid_width])
                 || (r < self.grid_height - 1
@@ -277,13 +302,14 @@ impl<'a> TilingSolver<'a> {
         let start_scan =
             (if same_as_prev { last_pos } else { 0 }).max(min_free_idx);
 
-        let global_max_offset =
-            shapes.iter().map(|s| s.max_offset).max().unwrap_or(0);
+        // Efficiency: Use precomputed max_offset
+        let global_max_offset = self.ctx.max_offsets[shape_id];
         let end_scan =
             grid_len.saturating_sub(global_max_offset).min(grid_len);
 
         for pos in start_scan..end_scan {
-            if self.grid[pos] {
+            // Hot path check
+            if unsafe { *self.grid.get_unchecked(pos) } {
                 continue;
             }
 
@@ -295,17 +321,23 @@ impl<'a> TilingSolver<'a> {
             };
 
             for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
+                // Quick bounds check
                 if c + shape.width > self.grid_width
                     || pos + shape.max_offset >= grid_len
                 {
                     continue;
                 }
 
-                if shape
-                    .offsets
-                    .iter()
-                    .all(|&o| unsafe { !*self.grid.get_unchecked(pos + o) })
-                {
+                // Inline overlap check
+                let mut can_place = true;
+                for &o in &shape.offsets {
+                    if unsafe { *self.grid.get_unchecked(pos + o) } {
+                        can_place = false;
+                        break;
+                    }
+                }
+
+                if can_place {
                     // Place
                     for &o in &shape.offsets {
                         unsafe {
@@ -314,7 +346,9 @@ impl<'a> TilingSolver<'a> {
                     }
 
                     let mut next_min = min_free_idx;
-                    while next_min < grid_len && self.grid[next_min] {
+                    while next_min < grid_len
+                        && unsafe { *self.grid.get_unchecked(next_min) }
+                    {
                         next_min += 1;
                     }
 
