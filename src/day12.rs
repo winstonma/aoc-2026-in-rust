@@ -7,7 +7,7 @@ type RegionData = Vec<(usize, usize, Vec<usize>)>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shape {
-    cells: Vec<(usize, usize)>,
+    cells: Box<[(usize, usize)]>,
     width: usize,
     height: usize,
     id: usize,
@@ -15,7 +15,7 @@ pub struct Shape {
 
 #[derive(Debug, Clone)]
 pub struct BakedShape {
-    offsets: Vec<usize>,
+    offsets: Box<[usize]>,
     width: usize,
     max_offset: usize,
 }
@@ -29,7 +29,7 @@ impl Shape {
         let height = rows.len();
         let width = rows.first().map_or(0, |r| r.len());
 
-        let cells = rows
+        let cells: Box<[_]> = rows
             .iter()
             .enumerate()
             .flat_map(|(r, row)| {
@@ -57,7 +57,7 @@ impl Shape {
             .collect();
 
         let mut s = Shape {
-            cells: new_cells,
+            cells: new_cells.into_boxed_slice(),
             width: self.height,
             height: self.width,
             id: self.id,
@@ -73,7 +73,7 @@ impl Shape {
             .collect();
 
         let mut s = Shape {
-            cells: new_cells,
+            cells: new_cells.into_boxed_slice(),
             width: self.width,
             height: self.height,
             id: self.id,
@@ -101,7 +101,7 @@ impl Shape {
         let max_c = new_cells.iter().map(|c| c.1).max().unwrap();
 
         Shape {
-            cells: new_cells,
+            cells: new_cells.into_boxed_slice(),
             width: max_c + 1,
             height: max_r + 1,
             id: self.id,
@@ -109,7 +109,7 @@ impl Shape {
     }
 
     pub fn bake(&self, grid_width: usize) -> BakedShape {
-        let offsets: Vec<usize> = self
+        let offsets: Box<[usize]> = self
             .cells
             .iter()
             .map(|&(r, c)| r * grid_width + c)
@@ -125,14 +125,17 @@ impl Shape {
 }
 
 pub fn get_all_variations(base: &Shape) -> Vec<Shape> {
-    let mut variations = HashSet::new();
+    let mut variations = HashSet::with_capacity(8);
     let mut curr = base.clone();
+
     for _ in 0..4 {
         variations.insert(curr.clone());
         variations.insert(curr.flip());
         curr = curr.rotate();
     }
+
     let mut result: Vec<_> = variations.into_iter().collect();
+    // Sort to ensure deterministic behavior for solver heuristics
     result.sort_by(|a, b| a.cells.cmp(&b.cells));
     result
 }
@@ -140,9 +143,8 @@ pub fn get_all_variations(base: &Shape) -> Vec<Shape> {
 struct SolverContext<'a> {
     reqs: &'a [(usize, usize)],
     variations: &'a [Vec<BakedShape>],
-    // Precomputed values to avoid re-calculation in recursion
-    needed_areas: Vec<usize>,
-    max_offsets: Vec<usize>,
+    needed_areas: Box<[usize]>,
+    max_offsets: Box<[usize]>,
 }
 
 pub struct TilingSolver<'a> {
@@ -163,7 +165,6 @@ impl<'a> TilingSolver<'a> {
     ) -> Self {
         let size = grid_width * grid_height;
 
-        // Pre-calculate needed areas for each step of recursion
         let mut needed_areas = vec![0; reqs.len() + 1];
         let mut total = 0;
         for i in (0..reqs.len()).rev() {
@@ -171,11 +172,10 @@ impl<'a> TilingSolver<'a> {
             needed_areas[i] = total;
         }
 
-        // Pre-calculate max offsets for each shape variation set
         let max_offsets = variations
             .iter()
             .map(|vars| vars.iter().map(|v| v.max_offset).max().unwrap_or(0))
-            .collect();
+            .collect::<Vec<_>>();
 
         TilingSolver {
             grid_width,
@@ -186,8 +186,8 @@ impl<'a> TilingSolver<'a> {
             ctx: SolverContext {
                 reqs,
                 variations,
-                needed_areas,
-                max_offsets,
+                needed_areas: needed_areas.into_boxed_slice(),
+                max_offsets: max_offsets.into_boxed_slice(),
             },
         }
     }
@@ -257,7 +257,6 @@ impl<'a> TilingSolver<'a> {
             return true;
         }
 
-        // Efficiency: Use precomputed needed_area instead of .sum()
         let needed_area = self.ctx.needed_areas[req_idx];
         if current_empty_count < needed_area {
             return false;
@@ -272,7 +271,6 @@ impl<'a> TilingSolver<'a> {
             let r = min_free_idx / self.grid_width;
             let c = min_free_idx % self.grid_width;
 
-            // Inline neighbor check to avoid overhead
             let has_neighbor = (r > 0
                 && !self.grid[min_free_idx - self.grid_width])
                 || (r < self.grid_height - 1
@@ -302,13 +300,11 @@ impl<'a> TilingSolver<'a> {
         let start_scan =
             (if same_as_prev { last_pos } else { 0 }).max(min_free_idx);
 
-        // Efficiency: Use precomputed max_offset
         let global_max_offset = self.ctx.max_offsets[shape_id];
         let end_scan =
             grid_len.saturating_sub(global_max_offset).min(grid_len);
 
         for pos in start_scan..end_scan {
-            // Hot path check
             if unsafe { *self.grid.get_unchecked(pos) } {
                 continue;
             }
@@ -321,16 +317,14 @@ impl<'a> TilingSolver<'a> {
             };
 
             for (v_idx, shape) in shapes.iter().enumerate().skip(start_v) {
-                // Quick bounds check
                 if c + shape.width > self.grid_width
                     || pos + shape.max_offset >= grid_len
                 {
                     continue;
                 }
 
-                // Inline overlap check
                 let mut can_place = true;
-                for &o in &shape.offsets {
+                for &o in shape.offsets.as_ref() {
                     if unsafe { *self.grid.get_unchecked(pos + o) } {
                         can_place = false;
                         break;
@@ -338,8 +332,7 @@ impl<'a> TilingSolver<'a> {
                 }
 
                 if can_place {
-                    // Place
-                    for &o in &shape.offsets {
+                    for &o in shape.offsets.as_ref() {
                         unsafe {
                             *self.grid.get_unchecked_mut(pos + o) = true;
                         }
@@ -362,8 +355,7 @@ impl<'a> TilingSolver<'a> {
                         return true;
                     }
 
-                    // Backtrack
-                    for &o in &shape.offsets {
+                    for &o in shape.offsets.as_ref() {
                         unsafe {
                             *self.grid.get_unchecked_mut(pos + o) = false;
                         }
@@ -380,38 +372,39 @@ pub fn parse_input(input: &str) -> (ShapeVariations, RegionData) {
     let mut regions = Vec::new();
 
     for block in input.split("\n\n") {
-        let lines: Vec<_> =
-            block.lines().filter(|l| !l.trim().is_empty()).collect();
-        if lines.is_empty() {
-            continue;
-        }
+        let mut lines =
+            block.lines().filter(|l| !l.trim().is_empty()).peekable();
+        let header = match lines.peek() {
+            Some(&h) => h,
+            None => continue,
+        };
 
-        let header = lines[0];
         if header.contains('x')
             && header.contains(':')
             && !header.contains('#')
         {
             for line in lines {
-                let parts: Vec<_> = line.split(':').collect();
-                if parts.len() < 2 {
-                    continue;
-                }
-                let dim: Vec<usize> = parts[0]
+                let mut parts = line.split(':');
+                let dim_part = parts.next().unwrap_or("");
+                let counts_part = parts.next().unwrap_or("");
+
+                let dim: Vec<usize> = dim_part
                     .split('x')
                     .filter_map(|s| s.parse().ok())
                     .collect();
-                let counts: Vec<usize> = parts[1]
+                let counts: Vec<usize> = counts_part
                     .split_whitespace()
                     .filter_map(|s| s.parse().ok())
                     .collect();
+
                 if dim.len() == 2 {
                     regions.push((dim[0], dim[1], counts));
                 }
             }
         } else {
+            // Consume the first line (header) if it's the shape definition start
+            let _ = lines.next();
             let grid: Vec<Vec<bool>> = lines
-                .iter()
-                .skip(1)
                 .map(|l| l.chars().map(|c| c == '#').collect())
                 .collect();
             if !grid.is_empty() {
