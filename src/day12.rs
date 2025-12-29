@@ -1,9 +1,9 @@
+use bitvec::prelude::*;
 use std::collections::HashSet;
 
-// Using Vec<bool> for the grid.
-// While BitVec is more memory efficient, Vec<bool> is often faster for
-// random access patterns unless SIMD bitwise ops are used.
-type Grid = Vec<bool>;
+// Using BitVec for memory efficiency.
+// Note: You must add `bitvec = "1"` to your Cargo.toml
+type Grid = BitVec;
 type ShapeVariations = Vec<Vec<Shape>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -188,7 +188,7 @@ impl<'a> TilingSolver<'a> {
         TilingSolver {
             grid_width,
             grid_height,
-            grid: vec![false; size],
+            grid: BitVec::repeat(false, size),
             visited: vec![0; size],
             visited_gen: 0,
             queue: Vec::with_capacity(size),
@@ -217,6 +217,7 @@ impl<'a> TilingSolver<'a> {
 
         for i in start_search..self.grid.len() {
             // Check grid and generation check
+            // Note: bitvec indexing returns a proxy bit reference
             if !self.grid[i] && self.visited[i] != self.visited_gen {
                 let mut region_size = 0;
                 self.queue.push(i);
@@ -322,6 +323,8 @@ impl<'a> TilingSolver<'a> {
 
         // Find the next actual free cell
         let mut next_min = min_free_idx;
+        // Use unsafe get_unchecked for performance.
+        // BitVec::get_unchecked returns a BitRef proxy which we must dereference.
         while next_min < grid_len
             && unsafe { *self.grid.get_unchecked(next_min) }
         {
@@ -423,7 +426,8 @@ impl<'a> TilingSolver<'a> {
                     // Place
                     for &o in shape.offsets.as_ref() {
                         unsafe {
-                            *self.grid.get_unchecked_mut(pos + o) = true;
+                            // BitVec specific unsafe set
+                            self.grid.set_unchecked(pos + o, true);
                         }
                     }
 
@@ -441,7 +445,8 @@ impl<'a> TilingSolver<'a> {
                     // Unplace
                     for &o in shape.offsets.as_ref() {
                         unsafe {
-                            *self.grid.get_unchecked_mut(pos + o) = false;
+                            // BitVec specific unsafe set
+                            self.grid.set_unchecked(pos + o, false);
                         }
                     }
                 }
