@@ -1,4 +1,5 @@
 use bitvec::prelude::*;
+use itertools::Itertools;
 use std::collections::HashSet;
 
 // Using BitVec for memory efficiency.
@@ -513,26 +514,21 @@ fn solve_region(
     counts: &[usize],
     variations: &[Vec<Shape>],
 ) -> bool {
-    let mut requirements = Vec::new();
-    for (s_id, &count) in counts.iter().enumerate() {
-        if let Some(vars) = variations.get(s_id) {
-            let size = vars.first().map_or(0, |s| s.cells.len());
-            // Heuristic: Prefer large shapes with few variations
-            let constraint_score = size * (9 - vars.len());
-            requirements.extend(
-                std::iter::repeat((s_id, size, constraint_score)).take(count),
-            );
-        }
-    }
-
-    requirements.sort_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| a.0.cmp(&b.0))
-    });
-
-    let solver_reqs: Vec<_> = requirements
-        .into_iter()
+    // Uses itertools to chain the generation, sorting, and mapping of requirements
+    let solver_reqs: Vec<_> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(s_id, &count)| {
+            variations.get(s_id).into_iter().flat_map(move |vars| {
+                let size = vars.first().map_or(0, |s| s.cells.len());
+                // Heuristic: Prefer large shapes with few variations
+                let constraint_score = size * (9 - vars.len());
+                std::iter::repeat((s_id, size, constraint_score)).take(count)
+            })
+        })
+        .sorted_by(|a, b| {
+            b.2.cmp(&a.2).then(b.1.cmp(&a.1)).then(a.0.cmp(&b.0))
+        })
         .map(|(id, size, _)| (id, size))
         .collect();
 
