@@ -507,54 +507,52 @@ pub fn parse_input(
     (shape_variations, regions)
 }
 
+fn solve_region(
+    w: usize,
+    h: usize,
+    counts: &[usize],
+    variations: &[Vec<Shape>],
+) -> bool {
+    let mut requirements = Vec::new();
+    for (s_id, &count) in counts.iter().enumerate() {
+        if let Some(vars) = variations.get(s_id) {
+            let size = vars.first().map_or(0, |s| s.cells.len());
+            // Heuristic: Prefer large shapes with few variations
+            let constraint_score = size * (9 - vars.len());
+            requirements.extend(
+                std::iter::repeat((s_id, size, constraint_score)).take(count),
+            );
+        }
+    }
+
+    requirements.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    let solver_reqs: Vec<_> = requirements
+        .into_iter()
+        .map(|(id, size, _)| (id, size))
+        .collect();
+
+    let baked_variations: Vec<Vec<BakedShape>> = variations
+        .iter()
+        .map(|vars| vars.iter().map(|s| s.bake(w)).collect())
+        .collect();
+
+    TilingSolver::new(w, h, &solver_reqs, &baked_variations).solve(w * h)
+}
+
 pub fn part_one(input: &str) -> i64 {
     let (variations, regions) = parse_input(input);
 
-    // NOTE: To parallelize this, simply add `rayon` to Cargo.toml and use:
-    // use rayon::prelude::*;
-    // regions.par_iter().map(|(w, h, counts)| { ... }).sum()
-
     regions
         .iter()
-        .map(|(w, h, counts)| {
-            let mut requirements = Vec::new();
-            for (s_id, &count) in counts.iter().enumerate() {
-                if let Some(vars) = variations.get(s_id) {
-                    let size = vars.first().map_or(0, |s| s.cells.len());
-                    let var_count = vars.len();
-                    // Heuristic: Prefer large shapes with few variations
-                    let constraint_score = size * (9 - var_count);
-                    for _ in 0..count {
-                        requirements.push((s_id, size, constraint_score));
-                    }
-                }
-            }
-
-            requirements.sort_by(|a, b| {
-                b.2.cmp(&a.2)
-                    .then_with(|| b.1.cmp(&a.1))
-                    .then_with(|| a.0.cmp(&b.0))
-            });
-
-            let solver_reqs: Vec<(usize, usize)> = requirements
-                .into_iter()
-                .map(|(id, size, _)| (id, size))
-                .collect();
-
-            let baked_variations: Vec<Vec<BakedShape>> = variations
-                .iter()
-                .map(|vars| vars.iter().map(|s| s.bake(*w)).collect())
-                .collect();
-
-            let mut solver =
-                TilingSolver::new(*w, *h, &solver_reqs, &baked_variations);
-            if solver.solve(w * h) {
-                1
-            } else {
-                0
-            }
+        .filter(|&&(w, h, ref counts)| {
+            solve_region(w, h, counts, &variations)
         })
-        .sum()
+        .count() as i64
 }
 
 pub fn part_two(_input: &str) -> i64 {
