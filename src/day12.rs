@@ -523,7 +523,7 @@ fn solve_region(
                 let size = vars.first().map_or(0, |s| s.cells.len());
                 // Heuristic: Prefer large shapes with few variations
                 let constraint_score = size * (9 - vars.len());
-                std::iter::repeat((s_id, size, constraint_score)).take(count)
+                std::iter::repeat_n((s_id, size, constraint_score), count)
             })
         })
         .sorted_by(|a, b| {
