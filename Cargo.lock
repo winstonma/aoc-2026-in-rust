@@ -7,7 +7,6 @@ name = "aoc-2025-in-rust"
 version = "0.1.0"
 dependencies = [
  "bitvec",
- "grid",
  "itertools",
  "num-integer",
 ]
@@ -41,12 +40,6 @@ name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c"
-
-[[package]]
-name = "grid"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9e2d4c0a8296178d8802098410ca05d86b17a10bb5ab559b3fb404c1f948220"
 
 [[package]]
 name = "itertools"

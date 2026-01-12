@@ -1,4 +1,65 @@
-use grid::Grid;
+use std::ops::{Index, IndexMut};
+
+// Local Grid implementation to replace external crate
+struct Grid<T> {
+    data: Vec<T>,
+    cols: usize,
+    rows: usize,
+}
+
+impl<T> Grid<T> {
+    fn from_vec(data: Vec<T>, cols: usize) -> Self {
+        let rows = if cols == 0 { 0 } else { data.len() / cols };
+        Self { data, cols, rows }
+    }
+
+    fn get(&self, row: usize, col: usize) -> Option<&T> {
+        if row < self.rows && col < self.cols {
+            Some(&self.data[row * self.cols + col])
+        } else {
+            None
+        }
+    }
+
+    fn rows(&self) -> usize {
+        self.rows
+    }
+
+    fn cols(&self) -> usize {
+        self.cols
+    }
+
+    fn indexed_iter(&self) -> impl Iterator<Item = ((usize, usize), &T)> {
+        self.data
+            .iter()
+            .enumerate()
+            .map(move |(i, val)| ((i / self.cols, i % self.cols), val))
+    }
+}
+
+impl<T: Clone> Grid<T> {
+    fn init(rows: usize, cols: usize, value: T) -> Self {
+        Self {
+            data: vec![value; rows * cols],
+            cols,
+            rows,
+        }
+    }
+}
+
+impl<T> Index<(usize, usize)> for Grid<T> {
+    type Output = T;
+
+    fn index(&self, (row, col): (usize, usize)) -> &Self::Output {
+        &self.data[row * self.cols + col]
+    }
+}
+
+impl<T> IndexMut<(usize, usize)> for Grid<T> {
+    fn index_mut(&mut self, (row, col): (usize, usize)) -> &mut Self::Output {
+        &mut self.data[row * self.cols + col]
+    }
+}
 
 // Directions for 8 adjacent positions
 const DIRECTIONS: [(i32, i32); 8] = [

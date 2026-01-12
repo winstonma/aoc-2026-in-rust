@@ -17,7 +17,6 @@ strip = true        # Strip symbols from binary
 [dependencies]
 bitvec = "1.0.1"
 itertools = "0.14"
-grid = "1.0.0"
 num-integer = "0.1.46"
 
 [lib]

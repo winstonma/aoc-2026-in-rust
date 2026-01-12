@@ -1,6 +1,35 @@
-use grid::Grid;
 use itertools::Itertools;
 use std::collections::HashMap;
+use std::ops::{Index, IndexMut};
+
+// Local Grid implementation to replace external crate
+struct Grid<T> {
+    data: Vec<T>,
+    cols: usize,
+}
+
+impl<T: Clone> Grid<T> {
+    fn init(rows: usize, cols: usize, value: T) -> Self {
+        Self {
+            data: vec![value; rows * cols],
+            cols,
+        }
+    }
+}
+
+impl<T> Index<(usize, usize)> for Grid<T> {
+    type Output = T;
+
+    fn index(&self, (row, col): (usize, usize)) -> &Self::Output {
+        &self.data[row * self.cols + col]
+    }
+}
+
+impl<T> IndexMut<(usize, usize)> for Grid<T> {
+    fn index_mut(&mut self, (row, col): (usize, usize)) -> &mut Self::Output {
+        &mut self.data[row * self.cols + col]
+    }
+}
 
 // Helper function to parse input into coordinates
 fn parse_coordinates(input: &str) -> Vec<(i64, i64)> {
