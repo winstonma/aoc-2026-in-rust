@@ -1,18 +1,21 @@
-use itertools::Itertools;
-
 pub fn part_one(input: &str) -> i64 {
     input
         .lines()
         .map(|line| {
-            line.bytes()
-                .combinations(2)
-                .map(|pair| {
-                    let digit1 = (pair[0] - b'0') as i64;
-                    let digit2 = (pair[1] - b'0') as i64;
-                    digit1 * 10 + digit2
-                })
-                .max()
-                .unwrap_or(0)
+            let mut max_prefix: Option<u8> = None;
+            let mut max_value: i64 = 0;
+
+            for digit in line.bytes() {
+                if let Some(prefix) = max_prefix {
+                    let value =
+                        ((prefix - b'0') as i64) * 10 + (digit - b'0') as i64;
+                    max_value = max_value.max(value);
+                }
+                max_prefix =
+                    Some(max_prefix.map_or(digit, |max| max.max(digit)));
+            }
+
+            max_value
         })
         .sum()
 }
