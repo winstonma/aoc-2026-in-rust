@@ -285,11 +285,14 @@ struct SolutionPart2 {
 /// State container to reduce function argument count
 struct SearchState<'a> {
     costs: &'a [f64],
+    min_remaining_costs: &'a [f64],
     deps: &'a [Vec<(usize, f64)>],
     max_recovery: &'a Matrix<f64>,
     min_total: &'a mut Option<i64>,
     base_cost: f64,
 }
+
+const FREE_VAR_LIMIT: i64 = 200;
 
 fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     let num_eq = machine.target.len();
@@ -387,7 +390,12 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
         free_var_costs.push(cost_impact);
         free_var_deps.push(deps);
     }
-    const SEARCH_LIMIT: i64 = 200;
+    let mut min_remaining_costs = vec![0.0; free_var_costs.len() + 1];
+    for i in (0..free_var_costs.len()).rev() {
+        min_remaining_costs[i] = min_remaining_costs[i + 1]
+            + free_var_costs[i].min(0.0) * FREE_VAR_LIMIT as f64;
+    }
+
     let num_free = sol.free_cols.len();
     let num_pivots = num_eq;
     let mut max_recovery = Matrix::new(num_free + 1, num_pivots);
@@ -396,7 +404,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
             let mut gain = max_recovery.get(i + 1, row);
             for &(dep_row, coeff) in &free_var_deps[i] {
                 if dep_row == row && coeff < -1e-9 {
-                    gain += -coeff * (SEARCH_LIMIT as f64);
+                    gain += -coeff * (FREE_VAR_LIMIT as f64);
                 }
             }
             *max_recovery.get_mut(i, row) = gain;
@@ -408,6 +416,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
 
     let mut state = SearchState {
         costs: &free_var_costs,
+        min_remaining_costs: &min_remaining_costs,
         deps: &free_var_deps,
         max_recovery: &max_recovery,
         min_total: &mut min_total,
@@ -438,28 +447,21 @@ fn search_recursive_opt(
         return;
     }
 
-    // Pruning: Cost Bound - Updated to fix needless_range_loop
-    let mut min_remaining_cost = 0.0;
-    for &cost in state.costs.iter().skip(free_idx) {
-        if cost < 0.0 {
-            min_remaining_cost += cost * 200.0;
-        }
-    }
-
     if let Some(best) = *state.min_total {
-        if state.base_cost + current_free_cost + min_remaining_cost
+        if state.base_cost
+            + current_free_cost
+            + state.min_remaining_costs[free_idx]
             >= (best as f64) - 1e-4
         {
             return;
         }
     }
 
-    const LIMIT: i64 = 200;
     let cost_at_idx = state.costs[free_idx];
     let cost_is_neg = cost_at_idx < 0.0;
 
     if cost_is_neg {
-        for val in (0..=LIMIT).rev() {
+        for val in (0..=FREE_VAR_LIMIT).rev() {
             process_step(
                 val,
                 free_idx,
@@ -469,7 +471,7 @@ fn search_recursive_opt(
             );
         }
     } else {
-        for val in 0..=LIMIT {
+        for val in 0..=FREE_VAR_LIMIT {
             process_step(
                 val,
                 free_idx,
