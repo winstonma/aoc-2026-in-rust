@@ -45,8 +45,8 @@ pub fn part_one(input: &str) -> i64 {
 
     red_tiles
         .iter()
-        .tuple_combinations()
-        .map(|(p1, p2)| ((p1.0 - p2.0).abs() + 1) * ((p1.1 - p2.1).abs() + 1))
+        .array_combinations::<2>()
+        .map(|[p1, p2]| ((p1.0 - p2.0).abs() + 1) * ((p1.1 - p2.1).abs() + 1))
         .max()
         .unwrap_or(0)
 }
