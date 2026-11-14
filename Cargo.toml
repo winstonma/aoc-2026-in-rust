@@ -28,3 +28,11 @@ doctest = false
 name = "aoc"
 path = "src/main.rs"
 test = false
+
+[dev-dependencies]
+criterion = "0.8.2"
+rand = "0.10.3"
+
+[[bench]]
+name = "day08_bench"
+harness = false
