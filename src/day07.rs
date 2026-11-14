@@ -11,7 +11,7 @@ struct Grid<T> {
 
 impl<T> Grid<T> {
     fn from_vec(data: Vec<T>, cols: usize) -> Self {
-        let rows = if cols == 0 { 0 } else { data.len() / cols };
+        let rows = data.len().checked_div(cols).unwrap_or(0);
         Self { data, cols, rows }
     }
 
