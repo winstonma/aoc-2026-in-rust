@@ -36,3 +36,7 @@ rand = "0.10.3"
 [[bench]]
 name = "day08_bench"
 harness = false
+
+[[bench]]
+name = "day08_part1_variants"
+harness = false
