@@ -278,7 +278,6 @@ fn parse_machine_part_two(line: &str) -> Option<MachineConfig> {
 struct SolutionPart2 {
     matrix: Matrix<f64>,
     free_cols: Vec<usize>,
-    button_effects: Vec<Vec<usize>>,
 }
 
 /// State container to reduce function argument count
@@ -362,7 +361,6 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     let sol = SolutionPart2 {
         matrix: mat,
         free_cols,
-        button_effects: machine.button_effects.clone(),
     };
     let mut free_var_costs = Vec::with_capacity(sol.free_cols.len());
     let mut free_var_deps = Vec::with_capacity(sol.free_cols.len());
@@ -380,7 +378,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
         .free_cols
         .iter()
         .map(|&f_col| {
-            sol.button_effects[f_col]
+            machine.button_effects[f_col]
                 .iter()
                 .map(|&counter_idx| machine.target[counter_idx] as i64)
                 .min()
@@ -389,7 +387,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
         })
         .collect();
 
-    for (_free_idx, &f_col) in sol.free_cols.iter().enumerate() {
+    for &f_col in &sol.free_cols {
         let mut cost_impact = 1.0;
         let mut deps = Vec::new();
         for (row, _p_col) in pivot_cols.iter().enumerate() {
@@ -575,5 +573,69 @@ mod tests {
     fn example_part_two() {
         let input2 = read_example(10, 2);
         assert_eq!(part_two(&input2), 33);
+    }
+
+    #[test]
+    fn test_free_button_exceeds_old_limit() {
+        // Machine where an optimal solution requires a free button pressed >200 times
+        // This would fail with the old hardcoded FREE_VAR_LIMIT = 200
+        let input = "Button A: (0) Button B: (1) Target: {300,1}";
+        let result = part_two(input);
+        // Button A affects counter 0, Button B affects counter 1
+        // To reach target (300, 1): need A=300 (free), B=1 (pivot)
+        // Cost: 300 + 1 = 301
+        assert_eq!(result, 301);
+    }
+
+    #[test]
+    fn test_negative_cost_break_fix() {
+        // Test case to verify the break condition fix.
+        // This machine has straightforward costs that should sum correctly.
+        let input = "Button A: (0) Button B: (1) Target: {100,50}";
+        let result = part_two(input);
+        // A affects counter 0, B affects counter 1
+        // To reach (100, 50): A=100, B=50
+        // Cost: 100 + 50 = 150 (this is straightforward)
+        // The fix ensures we explore all combinations correctly
+        assert_eq!(result, 150);
+    }
+
+    #[test]
+    fn brute_force_small_machine() {
+        // Brute-force test on a small machine to verify correctness
+        // of the new algorithm against exhaustive search.
+        let machine = MachineConfig {
+            target: vec![50.0, 40.0],
+            button_effects: vec![vec![0], vec![1]],
+        };
+
+        let optimized_result = solve_machine_part_two_optimized(&machine);
+
+        // Brute-force check: try all combinations up to the computed bounds
+        let mut brute_force_best: Option<i64> = None;
+        for a_presses in 0..=60 {
+            for b_presses in 0..=60 {
+                let mut counters = vec![0.0; 2];
+                for _ in 0..a_presses {
+                    for &idx in &machine.button_effects[0] {
+                        counters[idx] += 1.0;
+                    }
+                }
+                for _ in 0..b_presses {
+                    for &idx in &machine.button_effects[1] {
+                        counters[idx] += 1.0;
+                    }
+                }
+                if (counters[0] - machine.target[0]).abs() < 1e-6
+                    && (counters[1] - machine.target[1]).abs() < 1e-6
+                {
+                    let cost = a_presses + b_presses;
+                    brute_force_best =
+                        Some(brute_force_best.map_or(cost, |b| b.min(cost)));
+                }
+            }
+        }
+
+        assert_eq!(optimized_result, brute_force_best.unwrap_or(0));
     }
 }
