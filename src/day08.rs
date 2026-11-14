@@ -86,8 +86,8 @@ fn parse_points(input: &str) -> Vec<Point> {
         .collect()
 }
 
-// Part 1 optimization: Pack edges into u64 and use select_nth_unstable for O(n) partial selection
-// Packs (dist, i, j) into u64: dist (44 bits) | i (10 bits) | j (10 bits)
+// Part 1 optimization: Pack edges into u64 and use select_nth_unstable for linear-time
+// partial selection over all pairs. Packs (dist, i, j) into u64: dist (44 bits) | i (10 bits) | j (10 bits).
 // Checked by assertions below to ensure no overflow.
 fn get_k_smallest_edges(
     points: &[Point],
