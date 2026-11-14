@@ -368,7 +368,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
 
     // Compute base cost from pivot rows
     // After Gaussian elimination, pivot at index i is in row i
-    for (row, _col) in pivot_cols.iter().enumerate() {
+    for row in 0..pivot_cols.len() {
         base_cost += sol.matrix.get(row, num_vars);
     }
 
@@ -390,7 +390,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     for &f_col in &sol.free_cols {
         let mut cost_impact = 1.0;
         let mut deps = Vec::new();
-        for (row, _p_col) in pivot_cols.iter().enumerate() {
+        for row in 0..pivot_cols.len() {
             let coeff = sol.matrix.get(row, f_col);
             if coeff.abs() > 1e-9 {
                 cost_impact -= coeff;
@@ -496,7 +496,8 @@ fn search_recursive_opt(
             );
             if cost_at_idx > 1e-9 {
                 if let Some(best) = *state.min_total {
-                    // Fix: Include min_remaining_costs from future free variables
+                    // Later free variables may still reduce the total, so the
+                    // bound must include their best case
                     if state.base_cost
                         + current_free_cost
                         + (cost_at_idx * val as f64)
@@ -576,66 +577,80 @@ mod tests {
     }
 
     #[test]
-    fn test_free_button_exceeds_old_limit() {
-        // Machine where an optimal solution requires a free button pressed >200 times
-        // This would fail with the old hardcoded FREE_VAR_LIMIT = 200
-        let input = "Button A: (0) Button B: (1) Target: {300,1}";
-        let result = part_two(input);
-        // Button A affects counter 0, Button B affects counter 1
-        // To reach target (300, 1): need A=300 (free), B=1 (pivot)
-        // Cost: 300 + 1 = 301
-        assert_eq!(result, 301);
+    fn free_button_exceeds_old_limit() {
+        // x0 + x2 = 300, x1 + x2 = 250 with x2 free; optimum is x2 = 250 (300 presses).
+        // The old cap of 200 gives x2 = 200, which costs 350.
+        assert_eq!(part_two("Button A: (0) Button B: (1) Button C: (0,1) Target: {300,250}"), 300);
     }
 
-    #[test]
-    fn test_negative_cost_break_fix() {
-        // Test case to verify the break condition fix.
-        // This machine has straightforward costs that should sum correctly.
-        let input = "Button A: (0) Button B: (1) Target: {100,50}";
-        let result = part_two(input);
-        // A affects counter 0, B affects counter 1
-        // To reach (100, 50): A=100, B=50
-        // Cost: 100 + 50 = 150 (this is straightforward)
-        // The fix ensures we explore all combinations correctly
-        assert_eq!(result, 150);
-    }
-
-    #[test]
-    fn brute_force_small_machine() {
-        // Brute-force test on a small machine to verify correctness
-        // of the new algorithm against exhaustive search.
-        let machine = MachineConfig {
-            target: vec![50.0, 40.0],
-            button_effects: vec![vec![0], vec![1]],
-        };
-
-        let optimized_result = solve_machine_part_two_optimized(&machine);
-
-        // Brute-force check: try all combinations up to the computed bounds
-        let mut brute_force_best: Option<i64> = None;
-        for a_presses in 0..=60 {
-            for b_presses in 0..=60 {
-                let mut counters = vec![0.0; 2];
-                for _ in 0..a_presses {
-                    for &idx in &machine.button_effects[0] {
-                        counters[idx] += 1.0;
-                    }
-                }
-                for _ in 0..b_presses {
-                    for &idx in &machine.button_effects[1] {
-                        counters[idx] += 1.0;
-                    }
-                }
-                if (counters[0] - machine.target[0]).abs() < 1e-6
-                    && (counters[1] - machine.target[1]).abs() < 1e-6
-                {
-                    let cost = a_presses + b_presses;
-                    brute_force_best =
-                        Some(brute_force_best.map_or(cost, |b| b.min(cost)));
+    fn brute_force(m: &MachineConfig) -> i64 {
+        let n = m.button_effects.len();
+        let bounds: Vec<i64> = m
+            .button_effects
+            .iter()
+            .map(|e| e.iter().map(|&r| m.target[r] as i64).min().unwrap_or(0))
+            .collect();
+        let mut presses = vec![0i64; n];
+        let mut best: Option<i64> = None;
+        loop {
+            let mut counters = vec![0i64; m.target.len()];
+            for (b, &p) in presses.iter().enumerate() {
+                for &r in &m.button_effects[b] {
+                    counters[r] += p;
                 }
             }
+            if counters.iter().zip(&m.target).all(|(&c, &t)| c == t as i64) {
+                let cost: i64 = presses.iter().sum();
+                best = Some(best.map_or(cost, |b| b.min(cost)));
+            }
+            let mut i = 0;
+            while i < n {
+                if presses[i] < bounds[i] {
+                    presses[i] += 1;
+                    break;
+                }
+                presses[i] = 0;
+                i += 1;
+            }
+            if i == n {
+                break;
+            }
         }
+        best.unwrap_or(0)
+    }
 
-        assert_eq!(optimized_result, brute_force_best.unwrap_or(0));
+    #[test]
+    fn matches_brute_force_on_random_machines() {
+        let mut seed = 12345u64;
+        let mut next = |m: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        for _ in 0..300 {
+            let counters = 2 + next(3) as usize;
+            let buttons = 2 + next(4) as usize;
+            let mut effects = Vec::new();
+            for _ in 0..buttons {
+                let mut e = Vec::new();
+                for c in 0..counters {
+                    if next(2) == 1 {
+                        e.push(c);
+                    }
+                }
+                effects.push(e);
+            }
+            let target = (0..counters).map(|_| next(7) as f64).collect();
+            let m = MachineConfig {
+                target,
+                button_effects: effects,
+            };
+            assert_eq!(
+                solve_machine_part_two_optimized(&m),
+                brute_force(&m),
+                "{m:?}"
+            );
+        }
     }
 }
