@@ -40,3 +40,11 @@ harness = false
 [[bench]]
 name = "day08_part1_variants"
 harness = false
+
+[[bench]]
+name = "day08_real_input_comparison"
+harness = false
+
+[[bench]]
+name = "day08_large_problem"
+harness = false
