@@ -1,0 +1,30 @@
+[package]
+name = "aoc-2025-in-rust"
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+opt-level = 3       # Maximum optimization level
+lto = "fat"         # Enable fat link-time optimization
+codegen-units = 1   # Reduce number of codegen units to increase optimizations
+panic = 'abort'     # Abort on panic (removes unwinding code)
+strip = true        # Strip symbols from binary
+
+# Note: CPU-specific optimizations should be set via RUSTFLAGS environment variable
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+bitvec = "1.1.1"
+itertools = "0.15"
+num-integer = "0.1.47"
+
+[lib]
+name = "aoc"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "aoc"
+path = "src/main.rs"
+test = false
