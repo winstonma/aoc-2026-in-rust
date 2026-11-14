@@ -401,8 +401,7 @@ impl<'a> TilingSolver<'a> {
         // Connectivity pruning assumes every remaining piece is connected.
         if self.ctx.connected[req_idx]
             && current_empty_count.saturating_sub(needed_area) < 20
-        {
-            if !self.check_connectivity(
+            && !self.check_connectivity(
                 needed_area,
                 min_shape_size,
                 next_min,
@@ -410,7 +409,6 @@ impl<'a> TilingSolver<'a> {
             ) {
                 return false;
             }
-        }
 
         // --- Backtracking ---
 

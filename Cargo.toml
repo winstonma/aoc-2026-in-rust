@@ -28,5 +28,3 @@ doctest = false
 name = "aoc"
 path = "src/main.rs"
 test = false
-
-[dev-dependencies]
