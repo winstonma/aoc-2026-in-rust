@@ -88,8 +88,8 @@ fn parse_points(input: &str) -> Vec<Point> {
 
 // Part 1 optimization: Threshold-based filtering with small buffer for top-k selection.
 // Keeps a small buffer of candidate edges, only tracking those below the current k-th smallest.
-// Buffer compaction with select_nth_unstable happens ~n² / (2k) times, maintaining L1 cache locality.
-// This avoids allocating and processing all n² edges, achieving ~2.75x speedup over heap.
+// Buffer compaction with select_nth_unstable happens a handful of times, as the threshold tightens quickly.
+// This avoids allocating and processing all n² edges, maintaining L1 cache locality.
 fn get_k_smallest_edges(
     points: &[Point],
     k: usize,
@@ -99,6 +99,23 @@ fn get_k_smallest_edges(
     if k == 0 || n < 2 {
         return Vec::new();
     }
+
+    // Validate distance bounds: max distance² ≤ rx² + ry² + rz² where rx/ry/rz are coordinate ranges
+    let span = |f: fn(&Point) -> i64| {
+        let (lo, hi) =
+            points.iter().fold((i64::MAX, i64::MIN), |(lo, hi), p| {
+                (lo.min(f(p)), hi.max(f(p)))
+            });
+        (hi - lo) as u64
+    };
+    let (rx, ry, rz) = (span(|p| p.x), span(|p| p.y), span(|p| p.z));
+    assert!(
+        rx * rx + ry * ry + rz * rz < 1 << 44,
+        "Distance overflow: {}² + {}² + {}² >= 2^44",
+        rx,
+        ry,
+        rz
+    );
 
     let mut buf: Vec<u64> = Vec::with_capacity(2 * k);
     let mut threshold = u64::MAX;
