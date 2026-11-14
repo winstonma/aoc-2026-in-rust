@@ -1,6 +1,4 @@
-use bitvec::prelude::*;
 use itertools::Itertools;
-use std::collections::BinaryHeap;
 
 #[derive(Debug, Clone, Copy)]
 struct Point {
@@ -43,7 +41,7 @@ impl UnionFind {
         let root_y = self.find(y);
 
         if root_x != root_y {
-            // Union by size: attach smaller tree under root of larger tree
+            // Union by size: attach smaller tree under root of larger tree to keep height low
             if self.size[root_x] < self.size[root_y] {
                 self.parent[root_x] = root_y;
                 self.size[root_y] += self.size[root_x];
@@ -70,146 +68,153 @@ fn parse_points(input: &str) -> Vec<Point> {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let coords: Vec<i64> = line
-                .split(',')
-                .map(|s| {
-                    s.trim().parse().expect("Failed to parse coordinate")
-                })
-                .collect();
-            Point {
-                x: coords[0],
-                y: coords[1],
-                z: coords[2],
-            }
+            let mut coords = line.split(',');
+            let x = coords
+                .next()
+                .and_then(|s| s.trim().parse().ok())
+                .expect("Failed to parse x");
+            let y = coords
+                .next()
+                .and_then(|s| s.trim().parse().ok())
+                .expect("Failed to parse y");
+            let z = coords
+                .next()
+                .and_then(|s| s.trim().parse().ok())
+                .expect("Failed to parse z");
+            Point { x, y, z }
         })
         .collect()
 }
 
-// Optimization for Part 1: Get only the k smallest edges without sorting all N^2 edges
-// We use a Max-Heap of size k to maintain the smallest k edges seen so far.
+// Part 1 optimization: Threshold-based filtering with small buffer for top-k selection.
+// Keeps a small buffer of candidate edges, only tracking those below the current k-th smallest.
+// Buffer compaction with select_nth_unstable happens a handful of times, as the threshold tightens quickly.
+// This avoids storing and selecting over all n² edges, maintaining L1 cache locality.
 fn get_k_smallest_edges(
     points: &[Point],
     k: usize,
 ) -> Vec<(i64, usize, usize)> {
-    // Heap stores (dist, i, j). We want a MaxHeap so we can pop the largest of the "smallest k".
-    let mut heap = BinaryHeap::with_capacity(k + 1);
     let n = points.len();
+    assert!(n <= 1024, "Point count must be <= 1024 for packing");
+    if k == 0 || n < 2 {
+        return Vec::new();
+    }
+
+    // Validate distance bounds: max distance² ≤ rx² + ry² + rz² where rx/ry/rz are coordinate ranges
+    let span = |f: fn(&Point) -> i64| {
+        let (lo, hi) =
+            points.iter().fold((i64::MAX, i64::MIN), |(lo, hi), p| {
+                (lo.min(f(p)), hi.max(f(p)))
+            });
+        lo.abs_diff(hi)
+    };
+    let (rx, ry, rz) = (span(|p| p.x), span(|p| p.y), span(|p| p.z));
+    assert!(
+        (rx as u128).pow(2) + (ry as u128).pow(2) + (rz as u128).pow(2)
+            < 1u128 << 44,
+        "Distance overflow: {rx}² + {ry}² + {rz}² >= 2^44"
+    );
+
+    let mut buf: Vec<u64> = Vec::with_capacity(2 * k);
+    let mut threshold = u64::MAX;
 
     for i in 0..n {
-        for j in (i + 1)..n {
-            let dist = points[i].distance_squared(&points[j]);
-
-            if heap.len() < k {
-                heap.push((dist, i, j));
-            } else {
-                // Peek at the largest distance in our current selection
-                if let Some(&(max_dist, _, _)) = heap.peek() {
-                    if dist < max_dist {
-                        heap.pop();
-                        heap.push((dist, i, j));
-                    }
+        let pi = &points[i];
+        for j in i + 1..n {
+            let d = pi.distance_squared(&points[j]) as u64;
+            let key = d << 20 | (i as u64) << 10 | j as u64;
+            if key < threshold {
+                buf.push(key);
+                if buf.len() == 2 * k {
+                    buf.select_nth_unstable(k - 1);
+                    threshold = buf[k - 1];
+                    buf.truncate(k);
                 }
             }
         }
     }
 
-    // Convert to vector and sort by distance (and indices for stability)
-    let mut edges = heap.into_vec();
-    // Sort logic: Distance asc, then i asc, then j asc
-    edges.sort_by(|a, b| {
-        a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
-    });
+    if buf.len() > k {
+        buf.select_nth_unstable(k - 1);
+        buf.truncate(k);
+    }
+    buf.sort_unstable();
 
-    edges
+    buf.iter()
+        .map(|&e| {
+            (
+                (e >> 20) as i64,
+                (e >> 10 & 1023) as usize,
+                (e & 1023) as usize,
+            )
+        })
+        .collect()
 }
 
-// Optimization for Part 2: Use Prim's Algorithm to find MST in O(V^2) instead of O(V^2 log V)
-// Returns the endpoints of the "last" edge that would complete the graph in a Kruskal's run.
-// This corresponds to the edge in the MST with the maximum weight (and largest indices tie-break).
+// Part 2 optimization: Fused compact Prim's algorithm with parallel arrays and swap_remove.
+// Combines finding the minimum and relaxation into a single pass per iteration,
+// and uses swap_remove to shrink the working set, halving the average iteration cost.
+// Note: When edge distances tie, the order of swap_remove operations may cause this
+// to select a different MST than Kruskal would. The maximum edge weight remains correct.
 fn solve_part_two_prim(points: &[Point]) -> i64 {
     let n = points.len();
     if n < 2 {
         return 1;
     }
 
-    // Prim's Algorithm state
-    let mut min_dists = vec![i64::MAX; n];
-    let mut parent = vec![0; n];
-    let mut visited = bitvec![0; n]; // Use BitVec for memory efficiency
-    let mut mst_edges = Vec::with_capacity(n - 1);
+    let mut id: Vec<usize> = (1..n).collect();
+    let mut xs: Vec<i64> = id.iter().map(|&i| points[i].x).collect();
+    let mut ys: Vec<i64> = id.iter().map(|&i| points[i].y).collect();
+    let mut zs: Vec<i64> = id.iter().map(|&i| points[i].z).collect();
+    let mut best = vec![i64::MAX; n - 1];
+    let mut par = vec![0usize; n - 1];
 
-    // Start at node 0
-    min_dists[0] = 0;
+    let (mut ux, mut uy, mut uz, mut uid) =
+        (points[0].x, points[0].y, points[0].z, 0usize);
+    let mut max_edge = (i64::MIN, 0usize, 0usize);
 
-    for _ in 0..n {
-        // Find unvisited node with smallest distance to the tree
-        // Linear scan is O(N), total O(N^2) which is optimal for dense graphs
-        let mut u = usize::MAX;
-        let mut current_min_dist = i64::MAX;
-
-        for i in 0..n {
-            if !visited[i] && min_dists[i] < current_min_dist {
-                current_min_dist = min_dists[i];
-                u = i;
+    while !id.is_empty() {
+        let (mut arg, mut arg_d) = (0, i64::MAX);
+        for k in 0..id.len() {
+            let dx = xs[k] - ux;
+            let dy = ys[k] - uy;
+            let dz = zs[k] - uz;
+            let d = dx * dx + dy * dy + dz * dz;
+            if d < best[k] {
+                best[k] = d;
+                par[k] = uid;
+            }
+            if best[k] < arg_d {
+                arg_d = best[k];
+                arg = k;
             }
         }
 
-        if u == usize::MAX {
-            break; // All reachable nodes visited
-        }
+        let (p, v) = (par[arg], id[arg]);
+        max_edge = max_edge.max((arg_d, p.min(v), p.max(v)));
+        (ux, uy, uz, uid) = (xs[arg], ys[arg], zs[arg], v);
 
-        visited.set(u, true);
-
-        // If not root, add the edge (parent[u], u) to our MST list
-        if u != 0 {
-            // Ensure tuple is (min, max) for consistent sorting later
-            let (p1, p2) = if parent[u] < u {
-                (parent[u], u)
-            } else {
-                (u, parent[u])
-            };
-            mst_edges.push((current_min_dist, p1, p2));
-        }
-
-        // Update neighbors
-        for v in 0..n {
-            if !visited[v] {
-                let d = points[u].distance_squared(&points[v]);
-                if d < min_dists[v] {
-                    min_dists[v] = d;
-                    parent[v] = u;
-                }
-            }
-        }
+        id.swap_remove(arg);
+        xs.swap_remove(arg);
+        ys.swap_remove(arg);
+        zs.swap_remove(arg);
+        best.swap_remove(arg);
+        par.swap_remove(arg);
     }
 
-    // To replicate Kruskal's "last edge added" behavior exactly:
-    // Sort the N-1 MST edges and pick the last one.
-    // Kruskal's processes edges in order. The edge that finally connects the components
-    // is the largest edge in the MST. If there are ties, it's the one appearing last in sort order.
-    if let Some((_, i, j)) = mst_edges
-        .iter()
-        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
-    {
-        points[*i].x * points[*j].x
-    } else {
-        1
-    }
+    points[max_edge.1].x * points[max_edge.2].x
 }
 
 pub fn part_one(input: &str) -> i64 {
     let points = parse_points(input);
-
-    // Original logic: "For the actual problem: make 1000 attempts... For the example (20 points): make 10"
+    // For the example (20 points): make 10 attempts.
+    // For the actual problem: make 1000 attempts.
+    // This limits edge selection to the k smallest edges before running Kruskal.
     let attempts = if points.len() == 20 { 10 } else { 1000 };
-
-    // Optimized: Only finding top K edges
     let edges = get_k_smallest_edges(&points, attempts);
 
     let mut uf = UnionFind::new(points.len());
     for &(_dist, i, j) in &edges {
-        // Note: The loop count is implicitly capped by `edges.len()` which is `attempts`.
-        // The original code checked find(i) != find(j) inside the loop.
         let root_i = uf.find(i);
         let root_j = uf.find(j);
         if root_i != root_j {
@@ -218,7 +223,6 @@ pub fn part_one(input: &str) -> i64 {
     }
 
     let sizes = uf.get_component_sizes();
-
     if sizes.len() >= 3 {
         sizes[0] as i64 * sizes[1] as i64 * sizes[2] as i64
     } else if sizes.len() == 2 {
@@ -232,7 +236,6 @@ pub fn part_one(input: &str) -> i64 {
 
 pub fn part_two(input: &str) -> i64 {
     let points = parse_points(input);
-    // Optimized: Use Prim's algorithm to compute MST directly without sorting O(N^2) edges.
     solve_part_two_prim(&points)
 }
 
