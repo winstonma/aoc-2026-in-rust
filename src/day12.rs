@@ -406,9 +406,10 @@ impl<'a> TilingSolver<'a> {
                 min_shape_size,
                 next_min,
                 shape_size,
-            ) {
-                return false;
-            }
+            )
+        {
+            return false;
+        }
 
         // --- Backtracking ---
 

@@ -91,7 +91,6 @@ pub fn part_one(input: &str) -> i64 {
 
         // Process rows in this column block (excluding operator row)
         for line in grid.lines.iter().take(grid.height - 1) {
-
             // Extract text slice for this range safely
             let line_len = line.len();
             if start < line_len {
