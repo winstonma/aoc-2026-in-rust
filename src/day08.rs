@@ -106,11 +106,12 @@ fn get_k_smallest_edges(
             points.iter().fold((i64::MAX, i64::MIN), |(lo, hi), p| {
                 (lo.min(f(p)), hi.max(f(p)))
             });
-        (hi - lo) as u64
+        lo.abs_diff(hi)
     };
     let (rx, ry, rz) = (span(|p| p.x), span(|p| p.y), span(|p| p.z));
     assert!(
-        (rx as u128).pow(2) + (ry as u128).pow(2) + (rz as u128).pow(2) < 1u128 << 44,
+        (rx as u128).pow(2) + (ry as u128).pow(2) + (rz as u128).pow(2)
+            < 1u128 << 44,
         "Distance overflow: {rx}² + {ry}² + {rz}² >= 2^44"
     );
 

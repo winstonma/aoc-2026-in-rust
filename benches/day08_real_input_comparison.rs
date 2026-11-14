@@ -41,7 +41,10 @@ fn parse_points(input: &str) -> Vec<Point> {
 }
 
 // Original: BinaryHeap with tuple comparisons
-fn get_k_smallest_edges_heap(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> {
+fn get_k_smallest_edges_heap(
+    points: &[Point],
+    k: usize,
+) -> Vec<(i64, usize, usize)> {
     let mut heap = BinaryHeap::with_capacity(k + 1);
     let n = points.len();
 
@@ -66,7 +69,10 @@ fn get_k_smallest_edges_heap(points: &[Point], k: usize) -> Vec<(i64, usize, usi
 }
 
 // New: Threshold-based with small buffer
-fn get_k_smallest_edges_threshold(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> {
+fn get_k_smallest_edges_threshold(
+    points: &[Point],
+    k: usize,
+) -> Vec<(i64, usize, usize)> {
     let n = points.len();
     assert!(n <= 1024, "Point count must be <= 1024 for packing");
     if k == 0 || n < 2 {
@@ -83,7 +89,8 @@ fn get_k_smallest_edges_threshold(points: &[Point], k: usize) -> Vec<(i64, usize
     };
     let (rx, ry, rz) = (span(|p| p.x), span(|p| p.y), span(|p| p.z));
     assert!(
-        (rx as u128).pow(2) + (ry as u128).pow(2) + (rz as u128).pow(2) < 1u128 << 44,
+        (rx as u128).pow(2) + (ry as u128).pow(2) + (rz as u128).pow(2)
+            < 1u128 << 44,
         "Distance overflow: {rx}² + {ry}² + {rz}² >= 2^44"
     );
 
