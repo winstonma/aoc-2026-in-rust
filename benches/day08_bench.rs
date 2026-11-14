@@ -21,7 +21,8 @@ fn generate_test_points(count: usize) -> Vec<Point> {
     let mut x = 42u64;
     (0..count)
         .map(|_| {
-            x = (x.wrapping_mul(1103515245).wrapping_add(12345)) % (1u64 << 31);
+            x = (x.wrapping_mul(1103515245).wrapping_add(12345))
+                % (1u64 << 31);
             Point {
                 x: (x as i64) % 1000,
                 y: (x.wrapping_mul(2654435761) as i64) % 1000,

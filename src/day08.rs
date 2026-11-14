@@ -41,6 +41,7 @@ impl UnionFind {
         let root_y = self.find(y);
 
         if root_x != root_y {
+            // Union by size: attach smaller tree under root of larger tree to keep height low
             if self.size[root_x] < self.size[root_y] {
                 self.parent[root_x] = root_y;
                 self.size[root_y] += self.size[root_x];
@@ -86,15 +87,37 @@ fn parse_points(input: &str) -> Vec<Point> {
 }
 
 // Part 1 optimization: Pack edges into u64 and use select_nth_unstable for O(n) partial selection
-fn get_k_smallest_edges(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> {
+// Packs (dist, i, j) into u64: dist (24 bits) | i (10 bits) | j (10 bits)
+// Assumes n <= 1024 and distances < 2^44; both guaranteed for valid problem inputs.
+fn get_k_smallest_edges(
+    points: &[Point],
+    k: usize,
+) -> Vec<(i64, usize, usize)> {
     let n = points.len();
-    debug_assert!(n <= 1024, "Point count must be <= 1024 for packing");
-    let mut keys = Vec::with_capacity(n * (n - 1) / 2);
+    assert!(n <= 1024, "Point count must be <= 1024 for packing");
+
+    let max_dist_sq = points
+        .iter()
+        .enumerate()
+        .flat_map(|(i, p1)| {
+            points
+                .iter()
+                .skip(i + 1)
+                .map(move |p2| p1.distance_squared(p2) as u64)
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_dist_sq < 1 << 44,
+        "Distance overflow: {} >= 2^44",
+        max_dist_sq
+    );
+
+    let mut keys = Vec::with_capacity(n * n.saturating_sub(1) / 2);
 
     for i in 0..n {
         for j in i + 1..n {
             let d = points[i].distance_squared(&points[j]) as u64;
-            debug_assert!(d < 1 << 44, "Distance overflow: {} >= 2^44", d);
             keys.push(d << 20 | (i as u64) << 10 | j as u64);
         }
     }
@@ -122,7 +145,11 @@ fn get_k_smallest_edges(points: &[Point], k: usize) -> Vec<(i64, usize, usize)> 
         .collect()
 }
 
-// Part 2 optimization: Fused Prim's with compact arrays using swap_remove
+// Part 2 optimization: Fused compact Prim's algorithm with parallel arrays and swap_remove.
+// Combines finding the minimum and relaxation into a single pass per iteration,
+// and uses swap_remove to shrink the working set, halving the average iteration cost.
+// Note: When edge distances tie, the order of swap_remove operations may cause this
+// to select a different MST than Kruskal would. The maximum edge weight remains correct.
 fn solve_part_two_prim(points: &[Point]) -> i64 {
     let n = points.len();
     if n < 2 {
@@ -174,6 +201,9 @@ fn solve_part_two_prim(points: &[Point]) -> i64 {
 
 pub fn part_one(input: &str) -> i64 {
     let points = parse_points(input);
+    // For the example (20 points): make 10 attempts.
+    // For the actual problem: make 1000 attempts.
+    // This limits edge selection to the k smallest edges before running Kruskal.
     let attempts = if points.len() == 20 { 10 } else { 1000 };
     let edges = get_k_smallest_edges(&points, attempts);
 
