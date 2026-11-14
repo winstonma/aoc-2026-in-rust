@@ -13,6 +13,7 @@ pub struct Shape {
     width: usize,
     height: usize,
     id: usize,
+    connected: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,7 @@ pub struct BakedShape {
     offsets: Box<[usize]>,
     width: usize,
     max_offset: usize,
+    connected: bool,
 }
 
 impl Shape {
@@ -42,11 +44,30 @@ impl Shape {
             })
             .collect();
 
+        let mut visited = vec![false; cells.len()];
+        let mut pending = Vec::new();
+        if !cells.is_empty() {
+            visited[0] = true;
+            pending.push(0);
+        }
+        while let Some(idx) = pending.pop() {
+            let (r, c) = cells[idx];
+            for (i, &(next_r, next_c)) in cells.iter().enumerate() {
+                if !visited[i] && r.abs_diff(next_r) + c.abs_diff(next_c) == 1
+                {
+                    visited[i] = true;
+                    pending.push(i);
+                }
+            }
+        }
+        let connected = visited.into_iter().all(|seen| seen);
+
         let mut s = Shape {
             cells,
             width,
             height,
             id,
+            connected,
         };
         s.trim()
     }
@@ -63,6 +84,7 @@ impl Shape {
             width: self.height,
             height: self.width,
             id: self.id,
+            connected: self.connected,
         };
         s.trim()
     }
@@ -79,6 +101,7 @@ impl Shape {
             width: self.width,
             height: self.height,
             id: self.id,
+            connected: self.connected,
         };
         s.trim()
     }
@@ -108,6 +131,7 @@ impl Shape {
             width: max_c + 1,
             height: max_r + 1,
             id: self.id,
+            connected: self.connected,
         }
     }
 
@@ -123,6 +147,7 @@ impl Shape {
             offsets,
             width: self.width,
             max_offset,
+            connected: self.connected,
         }
     }
 }
@@ -147,7 +172,9 @@ struct SolverContext<'a> {
     reqs: &'a [(usize, usize)],
     variations: &'a [Vec<BakedShape>],
     needed_areas: Box<[usize]>,
-    max_offsets: Box<[usize]>,
+    min_sizes: Box<[usize]>,
+    connected: Box<[bool]>,
+    max_first_offsets: Box<[usize]>,
 }
 
 pub struct TilingSolver<'a> {
@@ -174,16 +201,25 @@ impl<'a> TilingSolver<'a> {
         let size = grid_width * grid_height;
 
         let mut needed_areas = vec![0; reqs.len() + 1];
-        let mut total = 0;
+        let mut min_sizes = vec![usize::MAX; reqs.len() + 1];
+        let mut connected = vec![true; reqs.len() + 1];
 
         for i in (0..reqs.len()).rev() {
-            total += reqs[i].1;
-            needed_areas[i] = total;
+            let (id, piece_size) = reqs[i];
+            needed_areas[i] = needed_areas[i + 1] + piece_size;
+            min_sizes[i] = min_sizes[i + 1].min(piece_size);
+            connected[i] = connected[i + 1]
+                && variations[id].iter().all(|shape| shape.connected);
         }
 
-        let max_offsets = variations
+        let max_first_offsets = variations
             .iter()
-            .map(|vars| vars.iter().map(|v| v.max_offset).max().unwrap_or(0))
+            .map(|vars| {
+                vars.iter()
+                    .filter_map(|shape| shape.offsets.first().copied())
+                    .max()
+                    .unwrap_or(0)
+            })
             .collect::<Vec<_>>();
 
         TilingSolver {
@@ -197,7 +233,9 @@ impl<'a> TilingSolver<'a> {
                 reqs,
                 variations,
                 needed_areas: needed_areas.into_boxed_slice(),
-                max_offsets: max_offsets.into_boxed_slice(),
+                min_sizes: min_sizes.into_boxed_slice(),
+                connected: connected.into_boxed_slice(),
+                max_first_offsets: max_first_offsets.into_boxed_slice(),
             },
         }
     }
@@ -209,8 +247,12 @@ impl<'a> TilingSolver<'a> {
         start_search: usize,
         largest_remaining_shape: usize,
     ) -> bool {
-        // Increment generation to implicitly "clear" visited
-        self.visited_gen += 1;
+        // Increment generation to implicitly "clear" visited.
+        self.visited_gen = self.visited_gen.wrapping_add(1);
+        if self.visited_gen == 0 {
+            self.visited.fill(0);
+            self.visited_gen = 1;
+        }
         self.queue.clear();
 
         let mut potentially_usable_area = 0;
@@ -308,7 +350,7 @@ impl<'a> TilingSolver<'a> {
         last_pos: usize,
         last_var_idx: usize,
         min_free_idx: usize,
-        current_empty_count: usize,
+        mut current_empty_count: usize,
     ) -> bool {
         if req_idx >= self.ctx.reqs.len() {
             return true;
@@ -322,30 +364,22 @@ impl<'a> TilingSolver<'a> {
         let (shape_id, shape_size) = self.ctx.reqs[req_idx];
         let grid_len = self.grid.len();
 
-        // Find the next actual free cell
         let mut next_min = min_free_idx;
-        // Use unsafe get_unchecked for performance.
-        // BitVec::get_unchecked returns a BitRef proxy which we must dereference.
-        while next_min < grid_len
-            && unsafe { *self.grid.get_unchecked(next_min) }
-        {
-            next_min += 1;
-        }
-
-        if next_min == grid_len {
-            return false; // Should have been caught by area check, but safety net
-        }
-
-        // --- Pruning Heuristics ---
-
-        // 1. Isolated Single Cell Pruning
-        // If the smallest remaining shape is > 1, but we have an isolated single empty cell, fail.
-        let min_shape_size = self.ctx.reqs.last().map(|x| x.1).unwrap_or(0);
-
-        if min_shape_size > 1 {
+        let min_shape_size = self.ctx.min_sizes[req_idx];
+        loop {
+            while next_min < grid_len
+                && unsafe { *self.grid.get_unchecked(next_min) }
+            {
+                next_min += 1;
+            }
+            if next_min == grid_len {
+                return false;
+            }
+            if !self.ctx.connected[req_idx] || min_shape_size <= 1 {
+                break;
+            }
             let r = next_min / self.grid_width;
             let c = next_min % self.grid_width;
-
             let has_neighbor = (r > 0
                 && !self.grid[next_min - self.grid_width])
                 || (r < self.grid_height - 1
@@ -353,25 +387,26 @@ impl<'a> TilingSolver<'a> {
                 || (c > 0 && !self.grid[next_min - 1])
                 || (c < self.grid_width - 1 && !self.grid[next_min + 1]);
 
-            if !has_neighbor {
+            if has_neighbor {
+                break;
+            }
+            if current_empty_count == needed_area {
                 return false;
             }
+            // A connected piece larger than one cell cannot use this cell.
+            current_empty_count -= 1;
+            next_min += 1;
         }
 
-        // 2. Connectivity Pruning
-        // Trigger if free space is tight OR if we just placed a large object
-        if current_empty_count.saturating_sub(needed_area) < 20 {
-            // We need to pass the largest remaining shape size to the check
-            // We can approximate this or calculate it.
-            // Since reqs are sorted (mostly), the current one is likely the largest or close to it.
-            // But to be safe, we look at the current one.
-            let largest_remaining = shape_size; // Approximation: assumes sorted desc
-
+        // Connectivity pruning assumes every remaining piece is connected.
+        if self.ctx.connected[req_idx]
+            && current_empty_count.saturating_sub(needed_area) < 20
+        {
             if !self.check_connectivity(
                 needed_area,
                 min_shape_size,
                 next_min,
-                largest_remaining,
+                shape_size,
             ) {
                 return false;
             }
@@ -383,21 +418,12 @@ impl<'a> TilingSolver<'a> {
         let same_as_prev =
             req_idx > 0 && self.ctx.reqs[req_idx - 1].0 == shape_id;
 
-        // Optimization: Start scan from `next_min`.
-        // We generally want to fill from top-left.
-        // `last_pos` optimization is only valid if `same_as_prev`.
-        let start_scan =
-            (if same_as_prev { last_pos } else { 0 }).max(next_min);
+        // The bounding-box origin may precede the shape's first filled cell.
+        let start_scan = (if same_as_prev { last_pos } else { 0 }).max(
+            next_min.saturating_sub(self.ctx.max_first_offsets[shape_id]),
+        );
 
-        let global_max_offset = self.ctx.max_offsets[shape_id];
-        let end_scan =
-            grid_len.saturating_sub(global_max_offset).min(grid_len);
-
-        for pos in start_scan..end_scan {
-            if unsafe { *self.grid.get_unchecked(pos) } {
-                continue;
-            }
-
+        for pos in start_scan..grid_len {
             let c = pos % self.grid_width;
             let start_v = if same_as_prev && pos == last_pos {
                 last_var_idx
@@ -514,6 +540,33 @@ fn solve_region(
     counts: &[usize],
     variations: &[Vec<Shape>],
 ) -> bool {
+    let (mut area, mut pieces, mut span) = (0, 0, 1);
+    for (id, &count) in counts.iter().enumerate() {
+        let Some(vars) = variations.get(id) else {
+            continue;
+        };
+        let Some(shape) = vars.first() else {
+            continue;
+        };
+        if count == 0 || shape.size() == 0 {
+            continue;
+        }
+        area += count * shape.size();
+        pieces += count;
+        span = span.max(
+            vars.iter()
+                .map(|shape| shape.width.max(shape.height))
+                .max()
+                .unwrap_or(1),
+        );
+    }
+    if area > w * h {
+        return false;
+    }
+    if (w / span) * (h / span) >= pieces {
+        return true;
+    }
+
     // Uses itertools to chain the generation, sorting, and mapping of requirements
     let solver_reqs: Vec<_> = counts
         .iter()
@@ -523,7 +576,10 @@ fn solve_region(
                 let size = vars.first().map_or(0, |s| s.cells.len());
                 // Heuristic: Prefer large shapes with few variations
                 let constraint_score = size * (9 - vars.len());
-                std::iter::repeat_n((s_id, size, constraint_score), count)
+                std::iter::repeat_n(
+                    (s_id, size, constraint_score),
+                    if size == 0 { 0 } else { count },
+                )
             })
         })
         .sorted_by(|a, b| {
