@@ -20,6 +20,7 @@ pub struct BakedShape {
     offsets: Box<[usize]>,
     width: usize,
     max_offset: usize,
+    connected: bool,
 }
 
 impl Shape {
@@ -119,10 +120,32 @@ impl Shape {
             .collect();
         let max_offset = offsets.last().copied().unwrap_or(0);
 
+        let cells: HashSet<_> = self.cells.iter().copied().collect();
+        let mut visited = HashSet::new();
+        let mut pending = Vec::new();
+        if let Some(&first) = self.cells.first() {
+            visited.insert(first);
+            pending.push(first);
+        }
+        while let Some((r, c)) = pending.pop() {
+            let neighbors = [
+                r.checked_sub(1).map(|nr| (nr, c)),
+                r.checked_add(1).map(|nr| (nr, c)),
+                c.checked_sub(1).map(|nc| (r, nc)),
+                c.checked_add(1).map(|nc| (r, nc)),
+            ];
+            for neighbor in neighbors.into_iter().flatten() {
+                if cells.contains(&neighbor) && visited.insert(neighbor) {
+                    pending.push(neighbor);
+                }
+            }
+        }
+
         BakedShape {
             offsets,
             width: self.width,
             max_offset,
+            connected: visited.len() == cells.len(),
         }
     }
 }
@@ -147,7 +170,8 @@ struct SolverContext<'a> {
     reqs: &'a [(usize, usize)],
     variations: &'a [Vec<BakedShape>],
     needed_areas: Box<[usize]>,
-    max_offsets: Box<[usize]>,
+    min_sizes: Box<[usize]>,
+    connected: Box<[bool]>,
 }
 
 pub struct TilingSolver<'a> {
@@ -174,17 +198,16 @@ impl<'a> TilingSolver<'a> {
         let size = grid_width * grid_height;
 
         let mut needed_areas = vec![0; reqs.len() + 1];
-        let mut total = 0;
+        let mut min_sizes = vec![usize::MAX; reqs.len() + 1];
+        let mut connected = vec![true; reqs.len() + 1];
 
         for i in (0..reqs.len()).rev() {
-            total += reqs[i].1;
-            needed_areas[i] = total;
+            let (id, size) = reqs[i];
+            needed_areas[i] = needed_areas[i + 1] + size;
+            min_sizes[i] = min_sizes[i + 1].min(size);
+            connected[i] = connected[i + 1]
+                && variations[id].iter().all(|shape| shape.connected);
         }
-
-        let max_offsets = variations
-            .iter()
-            .map(|vars| vars.iter().map(|v| v.max_offset).max().unwrap_or(0))
-            .collect::<Vec<_>>();
 
         TilingSolver {
             grid_width,
@@ -197,7 +220,8 @@ impl<'a> TilingSolver<'a> {
                 reqs,
                 variations,
                 needed_areas: needed_areas.into_boxed_slice(),
-                max_offsets: max_offsets.into_boxed_slice(),
+                min_sizes: min_sizes.into_boxed_slice(),
+                connected: connected.into_boxed_slice(),
             },
         }
     }
@@ -308,7 +332,7 @@ impl<'a> TilingSolver<'a> {
         last_pos: usize,
         last_var_idx: usize,
         min_free_idx: usize,
-        current_empty_count: usize,
+        mut current_empty_count: usize,
     ) -> bool {
         if req_idx >= self.ctx.reqs.len() {
             return true;
@@ -322,30 +346,22 @@ impl<'a> TilingSolver<'a> {
         let (shape_id, shape_size) = self.ctx.reqs[req_idx];
         let grid_len = self.grid.len();
 
-        // Find the next actual free cell
         let mut next_min = min_free_idx;
-        // Use unsafe get_unchecked for performance.
-        // BitVec::get_unchecked returns a BitRef proxy which we must dereference.
-        while next_min < grid_len
-            && unsafe { *self.grid.get_unchecked(next_min) }
-        {
-            next_min += 1;
-        }
-
-        if next_min == grid_len {
-            return false; // Should have been caught by area check, but safety net
-        }
-
-        // --- Pruning Heuristics ---
-
-        // 1. Isolated Single Cell Pruning
-        // If the smallest remaining shape is > 1, but we have an isolated single empty cell, fail.
-        let min_shape_size = self.ctx.reqs.last().map(|x| x.1).unwrap_or(0);
-
-        if min_shape_size > 1 {
+        let min_shape_size = self.ctx.min_sizes[req_idx];
+        loop {
+            while next_min < grid_len
+                && unsafe { *self.grid.get_unchecked(next_min) }
+            {
+                next_min += 1;
+            }
+            if next_min == grid_len {
+                return false;
+            }
+            if !self.ctx.connected[req_idx] || min_shape_size <= 1 {
+                break;
+            }
             let r = next_min / self.grid_width;
             let c = next_min % self.grid_width;
-
             let has_neighbor = (r > 0
                 && !self.grid[next_min - self.grid_width])
                 || (r < self.grid_height - 1
@@ -353,25 +369,26 @@ impl<'a> TilingSolver<'a> {
                 || (c > 0 && !self.grid[next_min - 1])
                 || (c < self.grid_width - 1 && !self.grid[next_min + 1]);
 
-            if !has_neighbor {
+            if has_neighbor {
+                break;
+            }
+            if current_empty_count == needed_area {
                 return false;
             }
+            // A connected piece larger than one cell cannot use this cell.
+            current_empty_count -= 1;
+            next_min += 1;
         }
 
-        // 2. Connectivity Pruning
-        // Trigger if free space is tight OR if we just placed a large object
-        if current_empty_count.saturating_sub(needed_area) < 20 {
-            // We need to pass the largest remaining shape size to the check
-            // We can approximate this or calculate it.
-            // Since reqs are sorted (mostly), the current one is likely the largest or close to it.
-            // But to be safe, we look at the current one.
-            let largest_remaining = shape_size; // Approximation: assumes sorted desc
-
+        // Connectivity pruning assumes every remaining piece is connected.
+        if self.ctx.connected[req_idx]
+            && current_empty_count.saturating_sub(needed_area) < 20
+        {
             if !self.check_connectivity(
                 needed_area,
                 min_shape_size,
                 next_min,
-                largest_remaining,
+                shape_size,
             ) {
                 return false;
             }
@@ -383,21 +400,10 @@ impl<'a> TilingSolver<'a> {
         let same_as_prev =
             req_idx > 0 && self.ctx.reqs[req_idx - 1].0 == shape_id;
 
-        // Optimization: Start scan from `next_min`.
-        // We generally want to fill from top-left.
-        // `last_pos` optimization is only valid if `same_as_prev`.
-        let start_scan =
-            (if same_as_prev { last_pos } else { 0 }).max(next_min);
+        // A shape's bounding-box corner can be occupied or precede next_min.
+        let start_scan = if same_as_prev { last_pos } else { 0 };
 
-        let global_max_offset = self.ctx.max_offsets[shape_id];
-        let end_scan =
-            grid_len.saturating_sub(global_max_offset).min(grid_len);
-
-        for pos in start_scan..end_scan {
-            if unsafe { *self.grid.get_unchecked(pos) } {
-                continue;
-            }
-
+        for pos in start_scan..grid_len {
             let c = pos % self.grid_width;
             let start_v = if same_as_prev && pos == last_pos {
                 last_var_idx
@@ -514,6 +520,33 @@ fn solve_region(
     counts: &[usize],
     variations: &[Vec<Shape>],
 ) -> bool {
+    let (mut area, mut pieces, mut span) = (0, 0, 1);
+    for (id, &count) in counts.iter().enumerate() {
+        let Some(vars) = variations.get(id) else {
+            continue;
+        };
+        let Some(shape) = vars.first() else {
+            continue;
+        };
+        if count == 0 || shape.size() == 0 {
+            continue;
+        }
+        area += count * shape.size();
+        pieces += count;
+        span = span.max(
+            vars.iter()
+                .map(|shape| shape.width.max(shape.height))
+                .max()
+                .unwrap_or(1),
+        );
+    }
+    if area > w * h {
+        return false;
+    }
+    if (w / span) * (h / span) >= pieces {
+        return true;
+    }
+
     // Uses itertools to chain the generation, sorting, and mapping of requirements
     let solver_reqs: Vec<_> = counts
         .iter()
@@ -523,7 +556,10 @@ fn solve_region(
                 let size = vars.first().map_or(0, |s| s.cells.len());
                 // Heuristic: Prefer large shapes with few variations
                 let constraint_score = size * (9 - vars.len());
-                std::iter::repeat_n((s_id, size, constraint_score), count)
+                std::iter::repeat_n(
+                    (s_id, size, constraint_score),
+                    if size == 0 { 0 } else { count },
+                )
             })
         })
         .sorted_by(|a, b| {
@@ -560,9 +596,165 @@ mod tests {
     use super::*;
     use crate::read_example;
 
+    fn shape(rows: &[&str], id: usize) -> Shape {
+        Shape::new(
+            rows.iter()
+                .map(|row| row.chars().map(|c| c == '#').collect())
+                .collect(),
+            id,
+        )
+    }
+
+    fn exact_search(
+        w: usize,
+        h: usize,
+        reqs: &[usize],
+        variations: &[Vec<Shape>],
+        occupied: u64,
+    ) -> bool {
+        let Some((&id, remaining)) = reqs.split_first() else {
+            return true;
+        };
+        for shape in &variations[id] {
+            if shape.width > w || shape.height > h {
+                continue;
+            }
+            for r in 0..=h - shape.height {
+                for c in 0..=w - shape.width {
+                    let mask =
+                        shape.cells.iter().fold(0, |mask, &(dr, dc)| {
+                            mask | (1 << ((r + dr) * w + c + dc))
+                        });
+                    if mask & occupied == 0
+                        && exact_search(
+                            w,
+                            h,
+                            remaining,
+                            variations,
+                            occupied | mask,
+                        )
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn solve_with_occupied(
+        w: usize,
+        h: usize,
+        reqs: &[(usize, usize)],
+        variations: &[Vec<Shape>],
+        occupied: &[usize],
+    ) -> bool {
+        let baked: Vec<Vec<_>> = variations
+            .iter()
+            .map(|vars| vars.iter().map(|shape| shape.bake(w)).collect())
+            .collect();
+        let mut solver = TilingSolver::new(w, h, reqs, &baked);
+        for &idx in occupied {
+            solver.grid.set(idx, true);
+        }
+        solver.solve(w * h - occupied.len())
+    }
+
     #[test]
     fn example_part_one() {
         let input1 = read_example(12, 1);
         assert_eq!(part_one(&input1), 2);
+    }
+
+    #[test]
+    fn isolated_cell_can_remain_empty() {
+        let vars = vec![get_all_variations(&shape(&["##"], 0))];
+        assert!(solve_with_occupied(3, 2, &[(0, 2)], &vars, &[1, 3]));
+    }
+
+    #[test]
+    fn connectivity_uses_smallest_remaining_piece() {
+        let vars = vec![
+            get_all_variations(&shape(&["##"], 0)),
+            get_all_variations(&shape(&["#"], 1)),
+        ];
+        assert!(solve_with_occupied(
+            7,
+            1,
+            &[(0, 2), (1, 1), (0, 2)],
+            &vars,
+            &[2, 5],
+        ));
+    }
+
+    #[test]
+    fn placement_handles_variation_bounds_and_empty_corners() {
+        let domino = vec![get_all_variations(&shape(&["##"], 0))];
+        assert!(solve_with_occupied(3, 1, &[(0, 2)], &domino, &[]));
+
+        let corner = vec![vec![shape(&[".#", "##"], 0)]];
+        assert!(solve_with_occupied(2, 2, &[(0, 3)], &corner, &[0]));
+    }
+
+    #[test]
+    fn disconnected_pieces_do_not_use_connectivity_pruning() {
+        let vars = vec![vec![shape(&["#.", ".#"], 0)]];
+        assert!(solve_with_occupied(2, 2, &[(0, 2)], &vars, &[1, 2]));
+    }
+
+    #[test]
+    fn small_regions_match_exhaustive_search() {
+        let shapes = [
+            shape(&["#"], 0),
+            shape(&["##"], 1),
+            shape(&[".#", "##"], 2),
+            shape(&["##", "##"], 3),
+            shape(&[".##", "##."], 4),
+            shape(&["#.", ".#"], 5),
+        ];
+        let variations: Vec<_> =
+            shapes.iter().map(get_all_variations).collect();
+        for w in 1..=4 {
+            for h in 1..=3 {
+                for a in 0..shapes.len() {
+                    for b in a + 1..shapes.len() {
+                        for na in 0..=2 {
+                            for nb in 0..=2 {
+                                let mut counts = vec![0; shapes.len()];
+                                counts[a] = na;
+                                counts[b] = nb;
+                                let ids: Vec<_> = (0..shapes.len())
+                                    .flat_map(|id| {
+                                        std::iter::repeat_n(id, counts[id])
+                                    })
+                                    .collect();
+                                let reqs: Vec<_> = ids
+                                    .iter()
+                                    .map(|&id| (id, shapes[id].size()))
+                                    .collect();
+                                let expected =
+                                    exact_search(w, h, &ids, &variations, 0);
+                                assert_eq!(
+                                    solve_region(w, h, &counts, &variations),
+                                    expected,
+                                    "{w}x{h}, counts {counts:?}"
+                                );
+                                assert_eq!(
+                                    solve_with_occupied(
+                                        w,
+                                        h,
+                                        &reqs,
+                                        &variations,
+                                        &[],
+                                    ),
+                                    expected,
+                                    "solver: {w}x{h}, counts {counts:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
