@@ -90,6 +90,7 @@ fn parse_points(input: &str) -> Vec<Point> {
 // Keeps a small buffer of candidate edges, only tracking those below the current k-th smallest.
 // Buffer compaction with select_nth_unstable happens a handful of times, as the threshold tightens quickly.
 // This avoids storing and selecting over all n² edges, maintaining L1 cache locality.
+#[allow(clippy::needless_range_loop)]
 fn get_k_smallest_edges(
     points: &[Point],
     k: usize,
