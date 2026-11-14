@@ -30,21 +30,3 @@ path = "src/main.rs"
 test = false
 
 [dev-dependencies]
-criterion = "0.8.2"
-rand = "0.10.3"
-
-[[bench]]
-name = "day08_bench"
-harness = false
-
-[[bench]]
-name = "day08_part1_variants"
-harness = false
-
-[[bench]]
-name = "day08_real_input_comparison"
-harness = false
-
-[[bench]]
-name = "day08_large_problem"
-harness = false
