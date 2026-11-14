@@ -87,8 +87,8 @@ fn parse_points(input: &str) -> Vec<Point> {
 }
 
 // Part 1 optimization: Pack edges into u64 and use select_nth_unstable for O(n) partial selection
-// Packs (dist, i, j) into u64: dist (24 bits) | i (10 bits) | j (10 bits)
-// Assumes n <= 1024 and distances < 2^44; both guaranteed for valid problem inputs.
+// Packs (dist, i, j) into u64: dist (44 bits) | i (10 bits) | j (10 bits)
+// Checked by assertions below to ensure no overflow.
 fn get_k_smallest_edges(
     points: &[Point],
     k: usize,
@@ -96,31 +96,18 @@ fn get_k_smallest_edges(
     let n = points.len();
     assert!(n <= 1024, "Point count must be <= 1024 for packing");
 
-    let max_dist_sq = points
-        .iter()
-        .enumerate()
-        .flat_map(|(i, p1)| {
-            points
-                .iter()
-                .skip(i + 1)
-                .map(move |p2| p1.distance_squared(p2) as u64)
-        })
-        .max()
-        .unwrap_or(0);
-    assert!(
-        max_dist_sq < 1 << 44,
-        "Distance overflow: {} >= 2^44",
-        max_dist_sq
-    );
-
     let mut keys = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+    let mut max_d = 0u64;
 
     for i in 0..n {
         for j in i + 1..n {
             let d = points[i].distance_squared(&points[j]) as u64;
+            max_d = max_d.max(d);
             keys.push(d << 20 | (i as u64) << 10 | j as u64);
         }
     }
+
+    assert!(max_d < 1 << 44, "Distance overflow: {max_d} >= 2^44");
 
     let k = k.min(keys.len());
     if k == 0 {
