@@ -367,16 +367,18 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     let mut free_var_costs = Vec::with_capacity(sol.free_cols.len());
     let mut free_var_deps = Vec::with_capacity(sol.free_cols.len());
     let mut base_cost = 0.0;
-    
+
     // Compute base cost from pivot rows
     // After Gaussian elimination, pivot at index i is in row i
     for (row, _col) in pivot_cols.iter().enumerate() {
         base_cost += sol.matrix.get(row, num_vars);
     }
-    
+
     // Compute upper bounds for each free variable
     // A button can't be pressed more times than the smallest target among the counters it touches
-    let upper_bounds: Vec<i64> = sol.free_cols.iter()
+    let upper_bounds: Vec<i64> = sol
+        .free_cols
+        .iter()
         .map(|&f_col| {
             sol.button_effects[f_col]
                 .iter()
@@ -386,7 +388,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
                 .max(0)
         })
         .collect();
-    
+
     for (_free_idx, &f_col) in sol.free_cols.iter().enumerate() {
         let mut cost_impact = 1.0;
         let mut deps = Vec::new();
@@ -403,8 +405,8 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     let mut min_remaining_costs = vec![0.0; free_var_costs.len() + 1];
     for i in (0..free_var_costs.len()).rev() {
         let limit = upper_bounds[i] as f64;
-        min_remaining_costs[i] = min_remaining_costs[i + 1]
-            + free_var_costs[i].min(0.0) * limit;
+        min_remaining_costs[i] =
+            min_remaining_costs[i + 1] + free_var_costs[i].min(0.0) * limit;
     }
 
     let num_free = sol.free_cols.len();
@@ -422,8 +424,9 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
             *max_recovery.get_mut(i, row) = gain;
         }
     }
-    let mut current_pivots: Vec<f64> =
-        (0..pivot_cols.len()).map(|idx| sol.matrix.get(idx, num_vars)).collect();
+    let mut current_pivots: Vec<f64> = (0..pivot_cols.len())
+        .map(|idx| sol.matrix.get(idx, num_vars))
+        .collect();
     let mut min_total = None;
 
     let mut state = SearchState {
