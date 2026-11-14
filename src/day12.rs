@@ -13,6 +13,7 @@ pub struct Shape {
     width: usize,
     height: usize,
     id: usize,
+    connected: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -43,11 +44,30 @@ impl Shape {
             })
             .collect();
 
+        let mut visited = vec![false; cells.len()];
+        let mut pending = Vec::new();
+        if !cells.is_empty() {
+            visited[0] = true;
+            pending.push(0);
+        }
+        while let Some(idx) = pending.pop() {
+            let (r, c) = cells[idx];
+            for (i, &(next_r, next_c)) in cells.iter().enumerate() {
+                if !visited[i] && r.abs_diff(next_r) + c.abs_diff(next_c) == 1
+                {
+                    visited[i] = true;
+                    pending.push(i);
+                }
+            }
+        }
+        let connected = visited.into_iter().all(|seen| seen);
+
         let mut s = Shape {
             cells,
             width,
             height,
             id,
+            connected,
         };
         s.trim()
     }
@@ -64,6 +84,7 @@ impl Shape {
             width: self.height,
             height: self.width,
             id: self.id,
+            connected: self.connected,
         };
         s.trim()
     }
@@ -80,6 +101,7 @@ impl Shape {
             width: self.width,
             height: self.height,
             id: self.id,
+            connected: self.connected,
         };
         s.trim()
     }
@@ -109,6 +131,7 @@ impl Shape {
             width: max_c + 1,
             height: max_r + 1,
             id: self.id,
+            connected: self.connected,
         }
     }
 
@@ -120,32 +143,11 @@ impl Shape {
             .collect();
         let max_offset = offsets.last().copied().unwrap_or(0);
 
-        let cells: HashSet<_> = self.cells.iter().copied().collect();
-        let mut visited = HashSet::new();
-        let mut pending = Vec::new();
-        if let Some(&first) = self.cells.first() {
-            visited.insert(first);
-            pending.push(first);
-        }
-        while let Some((r, c)) = pending.pop() {
-            let neighbors = [
-                r.checked_sub(1).map(|nr| (nr, c)),
-                r.checked_add(1).map(|nr| (nr, c)),
-                c.checked_sub(1).map(|nc| (r, nc)),
-                c.checked_add(1).map(|nc| (r, nc)),
-            ];
-            for neighbor in neighbors.into_iter().flatten() {
-                if cells.contains(&neighbor) && visited.insert(neighbor) {
-                    pending.push(neighbor);
-                }
-            }
-        }
-
         BakedShape {
             offsets,
             width: self.width,
             max_offset,
-            connected: visited.len() == cells.len(),
+            connected: self.connected,
         }
     }
 }
@@ -172,6 +174,7 @@ struct SolverContext<'a> {
     needed_areas: Box<[usize]>,
     min_sizes: Box<[usize]>,
     connected: Box<[bool]>,
+    max_first_offsets: Box<[usize]>,
 }
 
 pub struct TilingSolver<'a> {
@@ -202,12 +205,22 @@ impl<'a> TilingSolver<'a> {
         let mut connected = vec![true; reqs.len() + 1];
 
         for i in (0..reqs.len()).rev() {
-            let (id, size) = reqs[i];
-            needed_areas[i] = needed_areas[i + 1] + size;
-            min_sizes[i] = min_sizes[i + 1].min(size);
+            let (id, piece_size) = reqs[i];
+            needed_areas[i] = needed_areas[i + 1] + piece_size;
+            min_sizes[i] = min_sizes[i + 1].min(piece_size);
             connected[i] = connected[i + 1]
                 && variations[id].iter().all(|shape| shape.connected);
         }
+
+        let max_first_offsets = variations
+            .iter()
+            .map(|vars| {
+                vars.iter()
+                    .filter_map(|shape| shape.offsets.first().copied())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect::<Vec<_>>();
 
         TilingSolver {
             grid_width,
@@ -222,6 +235,7 @@ impl<'a> TilingSolver<'a> {
                 needed_areas: needed_areas.into_boxed_slice(),
                 min_sizes: min_sizes.into_boxed_slice(),
                 connected: connected.into_boxed_slice(),
+                max_first_offsets: max_first_offsets.into_boxed_slice(),
             },
         }
     }
@@ -233,8 +247,12 @@ impl<'a> TilingSolver<'a> {
         start_search: usize,
         largest_remaining_shape: usize,
     ) -> bool {
-        // Increment generation to implicitly "clear" visited
-        self.visited_gen += 1;
+        // Increment generation to implicitly "clear" visited.
+        self.visited_gen = self.visited_gen.wrapping_add(1);
+        if self.visited_gen == 0 {
+            self.visited.fill(0);
+            self.visited_gen = 1;
+        }
         self.queue.clear();
 
         let mut potentially_usable_area = 0;
@@ -400,8 +418,10 @@ impl<'a> TilingSolver<'a> {
         let same_as_prev =
             req_idx > 0 && self.ctx.reqs[req_idx - 1].0 == shape_id;
 
-        // A shape's bounding-box corner can be occupied or precede next_min.
-        let start_scan = if same_as_prev { last_pos } else { 0 };
+        // The bounding-box origin may precede the shape's first filled cell.
+        let start_scan = (if same_as_prev { last_pos } else { 0 }).max(
+            next_min.saturating_sub(self.ctx.max_first_offsets[shape_id]),
+        );
 
         for pos in start_scan..grid_len {
             let c = pos % self.grid_width;
@@ -694,12 +714,27 @@ mod tests {
 
         let corner = vec![vec![shape(&[".#", "##"], 0)]];
         assert!(solve_with_occupied(2, 2, &[(0, 3)], &corner, &[0]));
+        assert!(solve_with_occupied(
+            4,
+            2,
+            &[(0, 3)],
+            &corner,
+            &[0, 1, 2, 4, 5],
+        ));
     }
 
     #[test]
     fn disconnected_pieces_do_not_use_connectivity_pruning() {
         let vars = vec![vec![shape(&["#.", ".#"], 0)]];
         assert!(solve_with_occupied(2, 2, &[(0, 2)], &vars, &[1, 2]));
+    }
+
+    #[test]
+    fn connectivity_generation_wrap_clears_visited() {
+        let mut solver = TilingSolver::new(1, 1, &[], &[]);
+        solver.visited.fill(1);
+        solver.visited_gen = u32::MAX;
+        assert!(solver.check_connectivity(1, 1, 0, 1));
     }
 
     #[test]
@@ -754,6 +789,33 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn occupied_regions_with_three_pieces_match_exhaustive_search() {
+        let shapes = [
+            shape(&[".#", "##"], 0),
+            shape(&["##"], 1),
+            shape(&["##", "##"], 2),
+        ];
+        let variations: Vec<_> =
+            shapes.iter().map(get_all_variations).collect();
+        for ids in [&[0, 1, 2][..], &[0, 0, 1][..]] {
+            let reqs: Vec<_> =
+                ids.iter().map(|&id| (id, shapes[id].size())).collect();
+            for mask in 0u64..1 << 12 {
+                if mask.count_ones() > 3 {
+                    continue;
+                }
+                let occupied: Vec<_> =
+                    (0..12).filter(|&idx| mask & (1 << idx) != 0).collect();
+                assert_eq!(
+                    solve_with_occupied(4, 3, &reqs, &variations, &occupied),
+                    exact_search(4, 3, ids, &variations, mask),
+                    "pieces {ids:?}, occupied {mask:012b}"
+                );
             }
         }
     }
