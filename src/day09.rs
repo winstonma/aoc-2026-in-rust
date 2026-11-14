@@ -131,11 +131,10 @@ pub fn part_two(input: &str) -> i64 {
 
     for j in 0..h {
         row_intersections[j].sort_unstable();
-        for chunk in row_intersections[j].chunks_exact(2) {
-            if let [start_xi, end_xi] = chunk {
-                for xi in *start_xi..*end_xi {
-                    invalid_grid[(xi, j)] = 0;
-                }
+        for chunk in row_intersections[j].as_chunks::<2>().0 {
+            let [start_xi, end_xi] = chunk;
+            for xi in *start_xi..*end_xi {
+                invalid_grid[(xi, j)] = 0;
             }
         }
     }

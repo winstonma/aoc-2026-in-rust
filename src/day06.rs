@@ -90,9 +90,7 @@ pub fn part_one(input: &str) -> i64 {
         let mut numbers = Vec::new();
 
         // Process rows in this column block (excluding operator row)
-        for row in 0..grid.height - 1 {
-            let line = grid.lines[row];
-
+        for line in grid.lines.iter().take(grid.height - 1) {
             // Extract text slice for this range safely
             let line_len = line.len();
             if start < line_len {
@@ -139,8 +137,7 @@ pub fn part_two(input: &str) -> i64 {
             let mut has_digits = false;
 
             // Scan down the rows for this specific column
-            for row in 0..grid.height - 1 {
-                let line = grid.lines[row];
+            for line in grid.lines.iter().take(grid.height - 1) {
                 if col < line.len() {
                     let b = line[col];
                     if b.is_ascii_digit() {

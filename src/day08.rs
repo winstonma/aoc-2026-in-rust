@@ -118,10 +118,9 @@ fn get_k_smallest_edges(
     let mut buf: Vec<u64> = Vec::with_capacity(2 * k);
     let mut threshold = u64::MAX;
 
-    for i in 0..n {
-        let pi = &points[i];
-        for j in i + 1..n {
-            let d = pi.distance_squared(&points[j]) as u64;
+    for (i, pi) in points.iter().enumerate() {
+        for (j, pj) in points.iter().enumerate().skip(i + 1) {
+            let d = pi.distance_squared(pj) as u64;
             let key = d << 20 | (i as u64) << 10 | j as u64;
             if key < threshold {
                 buf.push(key);
