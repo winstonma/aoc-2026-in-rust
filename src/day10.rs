@@ -1,5 +1,4 @@
 use bitvec::prelude::*;
-use std::collections::HashMap;
 use std::ops::BitXorAssign;
 
 /// Unified machine configuration
@@ -279,7 +278,6 @@ fn parse_machine_part_two(line: &str) -> Option<MachineConfig> {
 struct SolutionPart2 {
     matrix: Matrix<f64>,
     free_cols: Vec<usize>,
-    pivot_map: HashMap<usize, usize>,
 }
 
 /// State container to reduce function argument count
@@ -290,9 +288,8 @@ struct SearchState<'a> {
     max_recovery: &'a Matrix<f64>,
     min_total: &'a mut Option<i64>,
     base_cost: f64,
+    limits: &'a [i64],
 }
-
-const FREE_VAR_LIMIT: i64 = 200;
 
 fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     let num_eq = machine.target.len();
@@ -361,26 +358,39 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
             return 0;
         }
     }
-    let pivot_map: HashMap<usize, usize> = pivot_cols
-        .iter()
-        .enumerate()
-        .map(|(i, &c)| (c, i))
-        .collect();
     let sol = SolutionPart2 {
         matrix: mat,
         free_cols,
-        pivot_map,
     };
     let mut free_var_costs = Vec::with_capacity(sol.free_cols.len());
     let mut free_var_deps = Vec::with_capacity(sol.free_cols.len());
     let mut base_cost = 0.0;
-    for &row in sol.pivot_map.values() {
+
+    // Compute base cost from pivot rows
+    // After Gaussian elimination, pivot at index i is in row i
+    for row in 0..pivot_cols.len() {
         base_cost += sol.matrix.get(row, num_vars);
     }
+
+    // Compute upper bounds for each free variable
+    // A button can't be pressed more times than the smallest target among the counters it touches
+    let upper_bounds: Vec<i64> = sol
+        .free_cols
+        .iter()
+        .map(|&f_col| {
+            machine.button_effects[f_col]
+                .iter()
+                .map(|&counter_idx| machine.target[counter_idx] as i64)
+                .min()
+                .unwrap_or(0)
+                .max(0)
+        })
+        .collect();
+
     for &f_col in &sol.free_cols {
         let mut cost_impact = 1.0;
         let mut deps = Vec::new();
-        for (&_p_col, &row) in &sol.pivot_map {
+        for row in 0..pivot_cols.len() {
             let coeff = sol.matrix.get(row, f_col);
             if coeff.abs() > 1e-9 {
                 cost_impact -= coeff;
@@ -392,26 +402,29 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
     }
     let mut min_remaining_costs = vec![0.0; free_var_costs.len() + 1];
     for i in (0..free_var_costs.len()).rev() {
-        min_remaining_costs[i] = min_remaining_costs[i + 1]
-            + free_var_costs[i].min(0.0) * FREE_VAR_LIMIT as f64;
+        let limit = upper_bounds[i] as f64;
+        min_remaining_costs[i] =
+            min_remaining_costs[i + 1] + free_var_costs[i].min(0.0) * limit;
     }
 
     let num_free = sol.free_cols.len();
-    let num_pivots = num_eq;
+    let num_pivots = pivot_cols.len();
     let mut max_recovery = Matrix::new(num_free + 1, num_pivots);
     for i in (0..num_free).rev() {
+        let limit = upper_bounds[i] as f64;
         for row in 0..num_pivots {
             let mut gain = max_recovery.get(i + 1, row);
             for &(dep_row, coeff) in &free_var_deps[i] {
                 if dep_row == row && coeff < -1e-9 {
-                    gain += -coeff * (FREE_VAR_LIMIT as f64);
+                    gain += -coeff * limit;
                 }
             }
             *max_recovery.get_mut(i, row) = gain;
         }
     }
-    let mut current_pivots: Vec<f64> =
-        (0..num_eq).map(|r| sol.matrix.get(r, num_vars)).collect();
+    let mut current_pivots: Vec<f64> = (0..pivot_cols.len())
+        .map(|idx| sol.matrix.get(idx, num_vars))
+        .collect();
     let mut min_total = None;
 
     let mut state = SearchState {
@@ -421,6 +434,7 @@ fn solve_machine_part_two_optimized(machine: &MachineConfig) -> i64 {
         max_recovery: &max_recovery,
         min_total: &mut min_total,
         base_cost,
+        limits: &upper_bounds,
     };
 
     search_recursive_opt(0, 0.0, &mut current_pivots, &mut state);
@@ -459,9 +473,10 @@ fn search_recursive_opt(
 
     let cost_at_idx = state.costs[free_idx];
     let cost_is_neg = cost_at_idx < 0.0;
+    let limit = state.limits[free_idx];
 
     if cost_is_neg {
-        for val in (0..=FREE_VAR_LIMIT).rev() {
+        for val in (0..=limit).rev() {
             process_step(
                 val,
                 free_idx,
@@ -471,7 +486,7 @@ fn search_recursive_opt(
             );
         }
     } else {
-        for val in 0..=FREE_VAR_LIMIT {
+        for val in 0..=limit {
             process_step(
                 val,
                 free_idx,
@@ -481,9 +496,12 @@ fn search_recursive_opt(
             );
             if cost_at_idx > 1e-9 {
                 if let Some(best) = *state.min_total {
+                    // Later free variables may still reduce the total, so the
+                    // bound must include their best case
                     if state.base_cost
                         + current_free_cost
                         + (cost_at_idx * val as f64)
+                        + state.min_remaining_costs[free_idx + 1]
                         >= (best as f64)
                     {
                         break;
