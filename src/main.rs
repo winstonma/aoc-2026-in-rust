@@ -18,18 +18,18 @@ type SolverFn = fn(&str) -> String;
 fn main() {
     // A vector of puzzle definitions, containing the title and solver functions for each day.
     let puzzles: Vec<(&str, SolverFn, SolverFn)> = vec![
-        puzzle!(day01, "Secret Entrance"),
-        puzzle!(day02, "Gift Shop"),
-        puzzle!(day03, "Lobby"),
-        puzzle!(day04, "Printing Department"),
-        puzzle!(day05, "Cafeteria"),
-        puzzle!(day06, "Trash Compactor"),
-        puzzle!(day07, "Laboratories"),
-        puzzle!(day08, "Playground"),
-        puzzle!(day09, "Movie Theater"),
-        puzzle!(day10, "Factory"),
-        puzzle!(day11, "Reactor"),
-        puzzle!(day12, "Christmas Tree Farm"),
+        puzzle!(day01, "Dusty Shed"),
+        // puzzle!(day02, "Gift Shop"),
+        // puzzle!(day03, "Lobby"),
+        // puzzle!(day04, "Printing Department"),
+        // puzzle!(day05, "Cafeteria"),
+        // puzzle!(day06, "Trash Compactor"),
+        // puzzle!(day07, "Laboratories"),
+        // puzzle!(day08, "Playground"),
+        // puzzle!(day09, "Movie Theater"),
+        // puzzle!(day10, "Factory"),
+        // puzzle!(day11, "Reactor"),
+        // puzzle!(day12, "Christmas Tree Farm"),
     ];
 
     // Determine the filename based on command-line arguments.

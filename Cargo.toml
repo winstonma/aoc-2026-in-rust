@@ -14,11 +14,6 @@ strip = true        # Strip symbols from binary
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
-[dependencies]
-bitvec = "1.1.1"
-itertools = "0.15"
-num-integer = "0.1.47"
-
 [lib]
 name = "aoc"
 path = "src/lib.rs"
