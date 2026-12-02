@@ -19,7 +19,7 @@ fn main() {
     // A vector of puzzle definitions, containing the title and solver functions for each day.
     let puzzles: Vec<(&str, SolverFn, SolverFn)> = vec![
         puzzle!(day01, "Dusty Shed"),
-        // puzzle!(day02, "Gift Shop"),
+        puzzle!(day02, "Fulminating Farmland"),
         // puzzle!(day03, "Lobby"),
         // puzzle!(day04, "Printing Department"),
         // puzzle!(day05, "Cafeteria"),
