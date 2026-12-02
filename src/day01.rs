@@ -1,9 +1,9 @@
 /// Parses IDs from input and returns the product of the three with the
-/// smallest absolute frequency ranking.
+/// lowest or highest frequency ranking.
 ///
-/// `by_frequency` orders pairs for sorting; passing `Ord::then` keeps the
-/// original order for ties while `Reverse` flips it to most-common-first.
-fn product_of_extremes(input: &str, by_frequency: impl Fn(&(i64, usize), &(i64, usize)) -> std::cmp::Ordering) -> i64 {
+/// Pairs are ordered by frequency, breaking ties by ID value so the result is
+/// deterministic regardless of `HashMap` iteration order.
+fn product_of_extremes(input: &str, by_frequency: impl Fn(&usize, &usize) -> std::cmp::Ordering) -> i64 {
     use std::collections::HashMap;
 
     let mut counts: HashMap<i64, usize> = HashMap::new();
@@ -13,19 +13,24 @@ fn product_of_extremes(input: &str, by_frequency: impl Fn(&(i64, usize), &(i64, 
     }
 
     let mut pairs: Vec<(i64, usize)> = counts.into_iter().collect();
-    pairs.sort_by(by_frequency);
+    // Order by frequency (per `by_frequency`), then by ID value so ties resolve
+    // deterministically regardless of `HashMap` iteration order.
+    pairs.sort_by(|&(a_id, a_count), &(b_id, b_count)| {
+        by_frequency(&a_count, &b_count)
+            .then_with(|| a_id.cmp(&b_id))
+    });
 
     pairs.iter().take(3).map(|(id, _)| *id).product()
 }
 
 /// Product of the three most common IDs in the list.
 pub fn part_one(input: &str) -> i64 {
-    product_of_extremes(input, |&(_, a), &(_, b)| b.cmp(&a))
+    product_of_extremes(input, |a, b| b.cmp(a))
 }
 
 /// Product of the three least common IDs in the list.
 pub fn part_two(input: &str) -> i64 {
-    product_of_extremes(input, |&(_, a), &(_, b)| a.cmp(&b))
+    product_of_extremes(input, |a, b| a.cmp(b))
 }
 
 #[cfg(test)]
