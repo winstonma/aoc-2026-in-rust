@@ -3,11 +3,12 @@ const COLORS: &[u8] = b"roygbv";
 
 // Distance the robot travels to reach the next waypoint of `color` from its current
 // position `cur` (an index into COLORS). Wraps around the repeating sequence, and a
-// waypoint already underneath counts as a full cycle of 6.
-fn step_distance(cur: usize, color: u8) -> i32 {
-    let tgt = COLORS.iter().position(|&x| x == color).unwrap();
+// waypoint already underneath counts as a full cycle of 6. Returns `None` if `color`
+// is not part of the repeating sequence.
+fn step_distance(cur: usize, color: u8) -> Option<i32> {
+    let tgt = COLORS.iter().position(|&x| x == color)?;
     let dist = ((tgt as i32 - cur as i32) % 6 + 6) % 6;
-    if dist == 0 { 6 } else { dist }
+    Some(if dist == 0 { 6 } else { dist })
 }
 
 // Robot travels along an infinite repeating sequence of colors "roygbv",
@@ -17,11 +18,12 @@ fn step_distance(cur: usize, color: u8) -> i32 {
 pub fn part_one(input: &str) -> i32 {
     let mut pos = 0i32; // index into the repeating color sequence (starts on 'r')
     let mut total = 0i32;
-    for c in input.bytes().filter(|c| COLORS.contains(c)) {
+    for c in input.bytes() {
         let cur = (pos % 6) as usize;
-        let step = step_distance(cur, c);
-        total += step;
-        pos += step;
+        if let Some(step) = step_distance(cur, c) {
+            total += step;
+            pos += step;
+        }
     }
     total
 }
@@ -31,8 +33,10 @@ pub fn part_one(input: &str) -> i32 {
 // greatest distance ahead of the robot's current position.
 pub fn part_two(input: &str) -> i32 {
     let mut counts = [0i32; COLORS.len()];
-    for c in input.bytes().filter(|c| COLORS.contains(c)) {
-        counts[COLORS.iter().position(|&x| x == c).unwrap()] += 1;
+    for c in input.bytes() {
+        if let Some(i) = COLORS.iter().position(|&x| x == c) {
+            counts[i] += 1;
+        }
     }
     let mut pos = 0i32; // index into the repeating color sequence (starts on 'r')
     let mut total = 0i32;
@@ -44,10 +48,11 @@ pub fn part_two(input: &str) -> i32 {
         let mut best_color = COLORS[0];
         for (i, count) in counts.iter().enumerate() {
             if *count > 0 {
-                let step = step_distance(cur, COLORS[i]);
-                if step > best_step {
-                    best_step = step;
-                    best_color = COLORS[i];
+                if let Some(step) = step_distance(cur, COLORS[i]) {
+                    if step > best_step {
+                        best_step = step;
+                        best_color = COLORS[i];
+                    }
                 }
             }
         }
