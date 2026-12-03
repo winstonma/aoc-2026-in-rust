@@ -20,7 +20,7 @@ fn main() {
     let puzzles: Vec<(&str, SolverFn, SolverFn)> = vec![
         puzzle!(day01, "Dusty Shed"),
         puzzle!(day02, "Fulminating Farmland"),
-        // puzzle!(day03, "Lobby"),
+        puzzle!(day03, "Foggy Forest"),
         // puzzle!(day04, "Printing Department"),
         // puzzle!(day05, "Cafeteria"),
         // puzzle!(day06, "Trash Compactor"),
