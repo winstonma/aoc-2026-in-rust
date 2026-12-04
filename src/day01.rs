@@ -1,36 +1,35 @@
-/// Parses IDs from input and returns the product of the three with the
-/// lowest or highest frequency ranking.
-///
-/// Pairs are ordered by frequency, breaking ties by ID value so the result is
-/// deterministic regardless of `HashMap` iteration order.
-fn product_of_extremes(input: &str, by_frequency: impl Fn(&usize, &usize) -> std::cmp::Ordering) -> i64 {
-    use std::collections::HashMap;
+use std::collections::HashMap;
 
-    let mut counts: HashMap<i64, usize> = HashMap::new();
-    for line in input.lines().filter(|l| !l.trim().is_empty()) {
-        let id: i64 = line.trim().parse().unwrap();
-        *counts.entry(id).or_insert(0) += 1;
+/// Product of the three IDs ranked first by frequency (descending if
+/// `most_common`, ascending otherwise), with ties broken by ascending ID.
+fn product_of_top3(input: &str, most_common: bool) -> i64 {
+    let mut counts: HashMap<i64, u32> = HashMap::with_capacity(input.len() / 8);
+    for line in input.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let id: i64 = line.parse().expect("invalid ID");
+        *counts.entry(id).or_default() += 1;
     }
 
-    let mut pairs: Vec<(i64, usize)> = counts.into_iter().collect();
-    // Order by frequency (per `by_frequency`), then by ID value so ties resolve
-    // deterministically regardless of `HashMap` iteration order.
-    pairs.sort_by(|&(a_id, a_count), &(b_id, b_count)| {
-        by_frequency(&a_count, &b_count)
-            .then_with(|| a_id.cmp(&b_id))
-    });
+    let mut pairs: Vec<(i64, u32)> = counts.into_iter().collect();
+    assert!(pairs.len() >= 3, "need at least three distinct IDs");
 
-    pairs.iter().take(3).map(|(id, _)| *id).product()
+    // Smaller key = ranked earlier. IDs are unique, so keys never tie.
+    let key = |&(id, c): &(i64, u32)| {
+        let freq = if most_common { -(c as i64) } else { c as i64 };
+        (freq, id)
+    };
+    pairs.select_nth_unstable_by_key(2, key);
+
+    pairs[..3].iter().map(|&(id, _)| id).product()
 }
 
 /// Product of the three most common IDs in the list.
 pub fn part_one(input: &str) -> i64 {
-    product_of_extremes(input, |a, b| b.cmp(a))
+    product_of_top3(input, true)
 }
 
 /// Product of the three least common IDs in the list.
 pub fn part_two(input: &str) -> i64 {
-    product_of_extremes(input, |a, b| a.cmp(b))
+    product_of_top3(input, false)
 }
 
 #[cfg(test)]
