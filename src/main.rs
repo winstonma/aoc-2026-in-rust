@@ -22,7 +22,7 @@ fn main() {
         puzzle!(day02, "Fulminating Farmland"),
         puzzle!(day03, "Foggy Forest"),
         puzzle!(day04, "Perilous Pier"),
-        // puzzle!(day05, "Cafeteria"),
+        puzzle!(day05, "Rhythmic Factory"),
         // puzzle!(day06, "Trash Compactor"),
         // puzzle!(day07, "Laboratories"),
         // puzzle!(day08, "Playground"),
