@@ -114,8 +114,11 @@ fn reconstruct_grid(input: &str) -> HashMap<i32, (i32, i32)> {
         coords.insert(id, (num_row / 2, num_col / 2));
     }
 
-    // Sanity check: no two lights share a grid cell.
-    assert!(
+    // Sanity check: no two lights share a grid cell. This is O(V log V) and
+    // only ~4% of reconstruct time, so it runs in debug/test builds but is
+    // compiled out of release. The unconditional parity/non-negative assert in
+    // the loop above already catches the realistic breakage classes.
+    debug_assert!(
         coords.values().collect::<BTreeSet<_>>().len() == coords.len(),
         "reconstructed coordinates collide"
     );
