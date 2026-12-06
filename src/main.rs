@@ -1,13 +1,36 @@
 use std::env;
 use std::time::SystemTime;
 
+// Trait for puzzle results that can be converted to string
+trait PuzzleResult {
+    fn to_puzzle_string(&self) -> String;
+}
+
+impl PuzzleResult for i32 {
+    fn to_puzzle_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl PuzzleResult for i64 {
+    fn to_puzzle_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl PuzzleResult for (i32, i32) {
+    fn to_puzzle_string(&self) -> String {
+        format!("({}, {})", self.0, self.1)
+    }
+}
+
 // Macro to define puzzle solutions, simplifying the main function.
 macro_rules! puzzle {
     ($mod:ident, $title:expr) => {
         (
             $title,
-            |input| aoc::$mod::part_one(input).to_string(),
-            |input| aoc::$mod::part_two(input).to_string(),
+            |input| aoc::$mod::part_one(input).to_puzzle_string(),
+            |input| aoc::$mod::part_two(input).to_puzzle_string(),
         )
     };
 }
@@ -23,7 +46,7 @@ fn main() {
         puzzle!(day03, "Foggy Forest"),
         puzzle!(day04, "Perilous Pier"),
         puzzle!(day05, "Rhythmic Factory"),
-        // puzzle!(day06, "Trash Compactor"),
+        puzzle!(day06, "Obscured Airfield"),
         // puzzle!(day07, "Laboratories"),
         // puzzle!(day08, "Playground"),
         // puzzle!(day09, "Movie Theater"),
