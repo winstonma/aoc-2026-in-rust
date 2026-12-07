@@ -283,10 +283,13 @@ impl Frac {
             num = -num;
             den = -den;
         }
-        let g = gcd(num.abs(), den.abs());
-        if g > 1 {
-            num /= g;
-            den /= g;
+        if den != 1 {
+            // Most entries already have denominator 1; skip the gcd then.
+            let g = gcd(num.abs(), den);
+            if g > 1 {
+                num /= g;
+                den /= g;
+            }
         }
         Frac { num, den }
     }
@@ -328,11 +331,18 @@ impl std::ops::Div for Frac {
     }
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
+/// Greatest common divisor of two non-negative values (callers pass abs).
+/// The u64 fast path matters because 128-bit division is software-emulated.
+fn gcd(a: i128, b: i128) -> i128 {
+    if let (Ok(mut x), Ok(mut y)) = (u64::try_from(a), u64::try_from(b)) {
+        while y != 0 {
+            (x, y) = (y, x % y);
+        }
+        return x as i128;
+    }
+    let (mut a, mut b) = (a, b);
     while b != 0 {
-        let t = a % b;
-        a = b;
-        b = t;
+        (a, b) = (b, a % b);
     }
     a
 }
@@ -355,18 +365,20 @@ fn eliminate(m: &mut [Vec<Frac>], n: usize) -> Vec<Option<usize>> {
         };
         m.swap(r, p);
         let pv = m[r][c];
-        for x in m[r][c..].iter_mut() {
-            *x = *x / pv;
+        // Only the pivot row's nonzero columns can change; zeros stay zero,
+        // so skip them (including the division by the pivot).
+        let nz: Vec<usize> =
+            (c..width).filter(|&j| !m[r][j].is_zero()).collect();
+        for &j in &nz {
+            m[r][j] = m[r][j] / pv;
         }
         for i in 0..m.len() {
             if i == r || m[i][c].is_zero() {
                 continue;
             }
             let f = m[i][c];
-            for j in c..width {
-                if !m[r][j].is_zero() {
-                    m[i][j] = m[i][j] - f * m[r][j];
-                }
+            for &j in &nz {
+                m[i][j] = m[i][j] - f * m[r][j];
             }
         }
         pivot_of_col[c] = Some(r);
