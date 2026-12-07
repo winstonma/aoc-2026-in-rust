@@ -133,7 +133,10 @@ pub fn part_one(input: &str) -> (i32, i32) {
 // columns.
 
 /// One linear equation: sparse coefficients plus per-axis rhs (x, y).
-type Equation = (Vec<(usize, i64)>, [i64; 2]);
+struct Equation {
+    coeffs: Vec<(usize, i64)>,
+    rhs: [i64; 2],
+}
 
 /// A pruned linear system ready for elimination.
 struct System {
@@ -142,15 +145,12 @@ struct System {
     rows: Vec<Equation>,
 }
 
-/// An equation before axis separation and compaction.
-type RawRow = (Vec<(usize, i64)>, i32, i32);
-
 /// Parse instructions into indexed equations. Coefficients may repeat a
 /// variable (e.g. "Z is between A and A"); merging happens in `build_system`.
-fn collect_equations(input: &str) -> (HashMap<String, usize>, Vec<RawRow>) {
+fn collect_equations(input: &str) -> (HashMap<String, usize>, Vec<Equation>) {
     let map = parse(input);
     let mut index: HashMap<String, usize> = HashMap::new();
-    let mut rows: Vec<RawRow> = Vec::new();
+    let mut rows: Vec<Equation> = Vec::new();
 
     // Deterministic variable numbering: sorted names, not HashMap order.
     let mut names: Vec<&String> = map.keys().collect();
@@ -164,30 +164,25 @@ fn collect_equations(input: &str) -> (HashMap<String, usize>, Vec<RawRow>) {
     for name in names {
         for instr in &map[name] {
             match instr {
-                Instruction::Fixed(x, y) => {
-                    rows.push((vec![(var(name, &mut index), 1)], *x, *y));
-                }
-                Instruction::Offset { from, dx, dy } => {
-                    rows.push((
-                        vec![
-                            (var(name, &mut index), 1),
-                            (var(from, &mut index), -1),
-                        ],
-                        *dx,
-                        *dy,
-                    ));
-                }
-                Instruction::Between(a, b) => {
-                    rows.push((
-                        vec![
-                            (var(name, &mut index), 2),
-                            (var(a, &mut index), -1),
-                            (var(b, &mut index), -1),
-                        ],
-                        0,
-                        0,
-                    ));
-                }
+                Instruction::Fixed(x, y) => rows.push(Equation {
+                    coeffs: vec![(var(name, &mut index), 1)],
+                    rhs: [*x as i64, *y as i64],
+                }),
+                Instruction::Offset { from, dx, dy } => rows.push(Equation {
+                    coeffs: vec![
+                        (var(name, &mut index), 1),
+                        (var(from, &mut index), -1),
+                    ],
+                    rhs: [*dx as i64, *dy as i64],
+                }),
+                Instruction::Between(a, b) => rows.push(Equation {
+                    coeffs: vec![
+                        (var(name, &mut index), 2),
+                        (var(a, &mut index), -1),
+                        (var(b, &mut index), -1),
+                    ],
+                    rhs: [0, 0],
+                }),
             }
         }
     }
@@ -196,11 +191,11 @@ fn collect_equations(input: &str) -> (HashMap<String, usize>, Vec<RawRow>) {
 }
 
 /// Mark every variable reachable from `start` by sharing an equation.
-fn component(rows: &[RawRow], n_vars: usize, start: usize) -> Vec<bool> {
+fn component(rows: &[Equation], n_vars: usize, start: usize) -> Vec<bool> {
     let mut adj = vec![Vec::<usize>::new(); n_vars];
-    for (coeffs, _, _) in rows {
-        for (v, _) in coeffs {
-            for (w, _) in coeffs {
+    for eq in rows {
+        for (v, _) in &eq.coeffs {
+            for (w, _) in &eq.coeffs {
                 if v != w {
                     // Duplicates are harmless for the DFS below.
                     adj[*v].push(*w);
@@ -243,20 +238,23 @@ fn build_system(input: &str) -> System {
 
     let rows: Vec<Equation> = raw
         .iter()
-        .filter(|(coeffs, _, _)| coeffs.iter().any(|(v, _)| in_component[*v]))
-        .map(|(coeffs, rx, ry)| {
+        .filter(|eq| eq.coeffs.iter().any(|(v, _)| in_component[*v]))
+        .map(|eq| {
             // Merge coefficients so a variable appearing twice in one
             // equation (e.g. "Z is between A and A") sums correctly.
             let mut merged: Vec<(usize, i64)> =
-                Vec::with_capacity(coeffs.len());
-            for (v, c) in coeffs {
+                Vec::with_capacity(eq.coeffs.len());
+            for (v, c) in &eq.coeffs {
                 let j = remap[v];
                 match merged.iter_mut().find(|(w, _)| *w == j) {
                     Some((_, sum)) => *sum += c,
                     None => merged.push((j, *c)),
                 }
             }
-            (merged, [*rx as i64, *ry as i64])
+            Equation {
+                coeffs: merged,
+                rhs: eq.rhs,
+            }
         })
         .collect();
 
@@ -278,7 +276,7 @@ struct Frac {
 impl Frac {
     const ZERO: Frac = Frac { num: 0, den: 1 };
 
-    fn make(num: i128, den: i128) -> Self {
+    fn new(num: i128, den: i128) -> Self {
         assert_ne!(den, 0, "zero denominator");
         let (mut num, mut den) = (num, den);
         if den < 0 {
@@ -296,25 +294,37 @@ impl Frac {
     fn is_zero(&self) -> bool {
         self.num == 0
     }
+}
 
-    fn sub(&self, o: &Frac) -> Frac {
+impl std::ops::Sub for Frac {
+    type Output = Frac;
+
+    fn sub(self, o: Frac) -> Frac {
         let a = self.num.checked_mul(o.den).expect("fraction overflow");
         let b = o.num.checked_mul(self.den).expect("fraction overflow");
         let num = a.checked_sub(b).expect("fraction overflow");
         let den = self.den.checked_mul(o.den).expect("fraction overflow");
-        Frac::make(num, den)
+        Frac::new(num, den)
     }
+}
 
-    fn mul(&self, o: &Frac) -> Frac {
+impl std::ops::Mul for Frac {
+    type Output = Frac;
+
+    fn mul(self, o: Frac) -> Frac {
         let num = self.num.checked_mul(o.num).expect("fraction overflow");
         let den = self.den.checked_mul(o.den).expect("fraction overflow");
-        Frac::make(num, den)
+        Frac::new(num, den)
     }
+}
 
-    fn div(&self, o: &Frac) -> Frac {
+impl std::ops::Div for Frac {
+    type Output = Frac;
+
+    fn div(self, o: Frac) -> Frac {
         let num = self.num.checked_mul(o.den).expect("fraction overflow");
         let den = self.den.checked_mul(o.num).expect("fraction overflow");
-        Frac::make(num, den)
+        Frac::new(num, den)
     }
 }
 
@@ -327,30 +337,13 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
     a
 }
 
-/// Exact Gaussian elimination over both axes at once. Panics if the system
-/// is inconsistent, if X is not uniquely determined, if X's coordinates are
-/// not integers, or if intermediates overflow i128 (checked arithmetic).
-fn solve_exact(sys: &System) -> (i32, i32) {
-    let n = sys.n;
-    // Coefficient columns 0..n, then the x and y right-hand sides.
-    let mut m: Vec<Vec<Frac>> = sys
-        .rows
-        .iter()
-        .map(|(coeffs, [rx, ry])| {
-            let mut row = vec![Frac::ZERO; n + 2];
-            for (v, c) in coeffs {
-                row[*v] = Frac::make(*c as i128, 1);
-            }
-            row[n] = Frac::make(*rx as i128, 1);
-            row[n + 1] = Frac::make(*ry as i128, 1);
-            row
-        })
-        .collect();
-
-    // Row echelon form. The pivot heuristic that keeps fractions small is
-    // the *simplest* nonzero entry (smallest reduced fraction, e.g. ±1);
-    // ranking by |num| + den avoids any float conversion. The choice never
-    // affects correctness, only how big the intermediates get.
+/// Reduce the matrix to row echelon form; returns the pivot row of each
+/// coefficient column. The pivot heuristic that keeps fractions small is the
+/// *simplest* nonzero entry (smallest reduced fraction, e.g. ±1); ranking by
+/// |num| + den avoids any float conversion. The choice never affects
+/// correctness, only how big the intermediates get.
+fn eliminate(m: &mut [Vec<Frac>], n: usize) -> Vec<Option<usize>> {
+    let width = m[0].len(); // coefficient columns plus rhs columns
     let mut pivot_of_col = vec![None; n];
     let mut r = 0;
     for c in 0..n {
@@ -363,25 +356,35 @@ fn solve_exact(sys: &System) -> (i32, i32) {
         m.swap(r, p);
         let pv = m[r][c];
         for x in m[r][c..].iter_mut() {
-            *x = x.div(&pv);
+            *x = *x / pv;
         }
         for i in 0..m.len() {
             if i == r || m[i][c].is_zero() {
                 continue;
             }
             let f = m[i][c];
-            for j in c..n + 2 {
+            for j in c..width {
                 if !m[r][j].is_zero() {
-                    m[i][j] = m[i][j].sub(&f.mul(&m[r][j]));
+                    m[i][j] = m[i][j] - f * m[r][j];
                 }
             }
         }
         pivot_of_col[c] = Some(r);
         r += 1;
     }
+    pivot_of_col
+}
 
+/// Check that the reduced system is consistent, then read X's coordinates
+/// out of its pivot row.
+fn extract_x(
+    m: &[Vec<Frac>],
+    pivot_of_col: &[Option<usize>],
+    n: usize,
+    xc: usize,
+) -> (i32, i32) {
     // The system must be consistent.
-    for row in &m {
+    for row in m {
         if (0..n).all(|j| row[j].is_zero())
             && (!row[n].is_zero() || !row[n + 1].is_zero())
         {
@@ -389,11 +392,11 @@ fn solve_exact(sys: &System) -> (i32, i32) {
         }
     }
 
-    let pr = pivot_of_col[sys.xc]
+    let pr = pivot_of_col[xc]
         .expect("X is not uniquely determined by the instructions");
     // Uniqueness: X's pivot row must contain nothing but X itself.
     assert!(
-        (0..n).all(|j| j == sys.xc || m[pr][j].is_zero()),
+        (0..n).all(|j| j == xc || m[pr][j].is_zero()),
         "X is not uniquely determined by the instructions"
     );
 
@@ -411,6 +414,30 @@ fn solve_exact(sys: &System) -> (i32, i32) {
     let x = i32::try_from(vx.num).expect("X's x coordinate overflows i32");
     let y = i32::try_from(vy.num).expect("X's y coordinate overflows i32");
     (x, y)
+}
+
+/// Exact Gaussian elimination over both axes at once. Panics if the system
+/// is inconsistent, if X is not uniquely determined, if X's coordinates are
+/// not integers, or if intermediates overflow i128 (checked arithmetic).
+fn solve_exact(sys: &System) -> (i32, i32) {
+    let n = sys.n;
+    // Coefficient columns 0..n, then the x and y right-hand sides.
+    let mut m: Vec<Vec<Frac>> = sys
+        .rows
+        .iter()
+        .map(|eq| {
+            let mut row = vec![Frac::ZERO; n + 2];
+            for (v, c) in &eq.coeffs {
+                row[*v] = Frac::new(*c as i128, 1);
+            }
+            row[n] = Frac::new(eq.rhs[0] as i128, 1);
+            row[n + 1] = Frac::new(eq.rhs[1] as i128, 1);
+            row
+        })
+        .collect();
+
+    let pivot_of_col = eliminate(&mut m, n);
+    extract_x(&m, &pivot_of_col, n, sys.xc)
 }
 
 /// Find the coordinates of the X where the barrel is buried.
