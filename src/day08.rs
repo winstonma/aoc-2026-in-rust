@@ -1,6 +1,6 @@
 /// Parameters for the string extension algorithm.
 struct Params {
-    seed: String,
+    seed: Vec<char>,
     password_start: u64, // 1-indexed position of the first password letter
     password_length: usize,
 }
@@ -12,7 +12,7 @@ fn parse(input: &str) -> Params {
 
     for line in input.lines() {
         if let Some(value) = line.strip_prefix("Seed:") {
-            seed = Some(value.trim().to_string());
+            seed = Some(value.trim().chars().collect());
         } else if let Some(value) = line.strip_prefix("Password start:") {
             password_start = Some(value.trim().parse().unwrap());
         } else if let Some(value) = line.strip_prefix("Password length:") {
@@ -27,22 +27,20 @@ fn parse(input: &str) -> Params {
     }
 }
 
-/// Length of the extended string after step N (0-indexed seed included).
+/// Length of the extended string after step N (seed plus steps 1..=N).
 fn length_after(seed_len: usize, n: u64) -> u64 {
     seed_len as u64 + n * (n + 1) / 2
 }
 
-
-
-/// Smallest N such that the extended string contains 0-indexed position
-/// `target`. Solves seed_len + N*(N+1)/2 > target in closed form so huge
-/// targets stay cheap; the final loop corrects any floating-point rounding.
+/// Smallest N with `length_after(seed_len, N) > target`, i.e. the first step
+/// whose string contains 0-indexed position `target`.
 fn step_reaching(seed_len: usize, target: u64) -> u64 {
-    let need = (target + 1 - seed_len as u64) as f64;
-    if need <= 0.0 {
-        return 0;
+    // Solve seed_len + N*(N+1)/2 > target for N via the quadratic formula,
+    // then correct for floating-point rounding.
+    if target < seed_len as u64 {
+        return 0; // position is already within the seed
     }
-    // N >= (-1 + sqrt(1 + 8*need)) / 2, rounded up.
+    let need = (target + 1 - seed_len as u64) as f64;
     let mut n = ((1.0 + (1.0 + 8.0 * need).sqrt()) / 2.0).ceil() as u64;
     while length_after(seed_len, n) <= target {
         n += 1;
@@ -50,58 +48,61 @@ fn step_reaching(seed_len: usize, target: u64) -> u64 {
     n
 }
 
-/// Character at 0-indexed position `pos` in the final extended string,
-/// computed by walking the position backwards through every step.
+/// Largest K such that position `pos` lies in the part of the step-K string
+/// that step K did NOT append (i.e. pos < length_after(K) - K), or 0 if no
+/// such step exists. Assumes pos >= seed_len.
+///
+/// Step K's appended tail starts at length_after(K) - K = seed_len +
+/// K*(K-1)/2, so we need the largest K with K*(K-1)/2 <= pos - seed_len.
+fn last_unaffected_step(seed_len: usize, pos: u64) -> u64 {
+    let diff = pos.saturating_sub(seed_len as u64);
+    // Solve K*(K-1)/2 <= diff via the quadratic formula, then correct for
+    // floating-point rounding.
+    let mut k = ((1.0 + (1.0 + 8.0 * diff as f64).sqrt()) / 2.0).floor() as u64;
+    while length_after(seed_len, k + 1).saturating_sub(k + 1) <= pos {
+        k += 1;
+    }
+    while k > 0 && length_after(seed_len, k).saturating_sub(k) > pos {
+        k -= 1;
+    }
+    k
+}
+
+/// Character at 0-indexed position `pos` in the final extended string.
 ///
 /// At step N the appended block is the reverse of s[N-1..2N-1], so the last
-/// N characters of the step-N string are that reversal. A position p inside
-/// that tail therefore originated at old position N + L - 2 - p one step
-/// earlier (L = length after step N); all other positions are unchanged.
+/// N characters of the step-N string are that reversal: a position p inside
+/// that tail originated at old position N + L - 2 - p one step earlier (L =
+/// length after step N). All other positions are unchanged.
 ///
-/// Optimization: when p is NOT in the tail of step N, it also won't be in
-/// the tail of any earlier step k < N (since tails grow). So we can skip
-/// directly to the largest k where p first enters a tail, rather than
-/// iterating one step at a time.
-fn char_at(seed: &str, pos: u64) -> char {
-    let seed_len = seed.len();
+/// Invariant: `n` is the largest step whose appended block could still
+/// contain `pos`. If `pos` is outside that block, every step below n leaves
+/// it untouched too (tails only grow), so we skip directly to the last step
+/// that could affect it instead of iterating one step at a time.
+fn char_at(params: &Params, pos: u64) -> char {
+    let seed_len = params.seed.len();
     let mut pos = pos;
     let mut n = step_reaching(seed_len, pos);
 
     while n >= 1 {
-        let len_n = length_after(seed_len, n);
-
-        if pos >= len_n - n {
-            // Position lies in the block appended at step N; map it back.
-            pos = n + len_n - 2 - pos;
+        if pos >= length_after(seed_len, n) - n {
+            // `pos` lies in the block appended at step N; map it back.
+            pos = n + length_after(seed_len, n) - 2 - pos;
             n -= 1;
         } else {
-            // Position is in the old part. Find the largest k < n where
-            // length_after(k) - k <= pos (i.e., step k's tail starts at or
-            // before pos). Steps k+1..n-1 don't affect pos, so skip them.
-            // Solve: seed_len + k*(k+1)/2 - k <= pos  =>  k*(k-1)/2 <= pos - seed_len
-            let diff = pos.saturating_sub(seed_len as u64);
-            // k*(k-1)/2 <= diff  =>  k <= (1 + sqrt(1 + 8*diff)) / 2
-            let mut k = ((1.0 + (1.0 + 8.0 * diff as f64).sqrt()) / 2.0).floor() as u64;
-            // Correct for floating-point rounding.
-            while length_after(seed_len, k + 1) - (k + 1) <= pos {
-                k += 1;
-            }
-            while k >= 1 && length_after(seed_len, k) - k > pos {
-                k -= 1;
-            }
-            n = k;
+            // `pos` is in the untouched part: jump to the last step that
+            // could still move it.
+            n = last_unaffected_step(seed_len, pos);
         }
     }
 
-    seed.chars()
-        .nth(pos as usize)
-        .expect("position must be within the seed")
+    params.seed[pos as usize]
 }
 
-/// Extract the password starting at `start` (1-indexed).
+/// Extract the password starting at 1-indexed position `start`.
 fn password(params: &Params, start: u64) -> String {
-    (0..params.password_length as u64)
-        .map(|i| char_at(&params.seed, start - 1 + i))
+    (0..params.password_length)
+        .map(|i| char_at(params, start - 1 + i as u64))
         .collect()
 }
 
