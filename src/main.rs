@@ -18,6 +18,12 @@ impl PuzzleResult for i64 {
     }
 }
 
+impl PuzzleResult for String {
+    fn to_puzzle_string(&self) -> String {
+        self.clone()
+    }
+}
+
 impl PuzzleResult for (i32, i32) {
     fn to_puzzle_string(&self) -> String {
         format!("({}, {})", self.0, self.1)
@@ -48,7 +54,7 @@ fn main() {
         puzzle!(day05, "Rhythmic Factory"),
         puzzle!(day06, "Obscured Airfield"),
         puzzle!(day07, "Lava Flows"),
-        // puzzle!(day08, "Playground"),
+        puzzle!(day08, "Word Pass"),
         // puzzle!(day09, "Movie Theater"),
         // puzzle!(day10, "Factory"),
         // puzzle!(day11, "Reactor"),
