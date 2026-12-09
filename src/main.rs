@@ -55,7 +55,7 @@ fn main() {
         puzzle!(day06, "Obscured Airfield"),
         puzzle!(day07, "Lava Flows"),
         puzzle!(day08, "Word Pass"),
-        // puzzle!(day09, "Movie Theater"),
+        puzzle!(day09, "Peaceful Parlor"),
         // puzzle!(day10, "Factory"),
         // puzzle!(day11, "Reactor"),
         // puzzle!(day12, "Christmas Tree Farm"),
