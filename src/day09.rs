@@ -103,7 +103,7 @@ impl Tile {
     }
 }
 
-fn base_time(t: &Tile) -> i64 {
+fn base_time(t: Tile) -> i64 {
     match t {
         Tile::Vertical => 2,
         Tile::Horizontal => 3,
@@ -213,6 +213,12 @@ struct ConnectivityScratch {
 
 impl ConnectivityScratch {
     fn new(grid: &[Vec<Tile>]) -> Self {
+        debug_assert!(Direction::ALL.iter().enumerate().all(
+            |(index, &dir)| {
+                dir as usize == index
+                    && dir.opposite() as usize == (index ^ 1)
+            }
+        ));
         let width = grid[0].len() + 2;
         let size = (grid.len() + 2) * width;
         let mut scratch = Self {
@@ -293,6 +299,7 @@ fn remaining_connected(
         }
     }
 
+    // The current tile and start are counted in both visited and reached.
     reached == total - visited_count + 2
 }
 
@@ -303,8 +310,8 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
 
     let mut colors = [0usize; 2];
     for (r, row) in grid.iter().enumerate() {
-        for c in 0..cols {
-            if row[c] != Tile::Obstruction {
+        for (c, tile) in row[..cols].iter().enumerate() {
+            if *tile != Tile::Obstruction {
                 colors[(r + c) % 2] += 1;
             }
         }
@@ -321,10 +328,7 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
         },
     );
 
-    let start = match start {
-        Some(s) => s,
-        None => return false,
-    };
+    let Some(start) = start else { return false };
 
     // Get neighbors of a known tile (positions it connects to)
     fn get_neighbors(
@@ -397,12 +401,9 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
 
     fn dfs(
         first: Position,
-        visited: &mut [bool],
         grid: &mut [Vec<Tile>],
         start: Position,
         total: usize,
-        rows: usize,
-        cols: usize,
     ) -> bool {
         enum Step {
             Visit {
@@ -420,9 +421,14 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
             },
         }
 
+        let rows = grid.len();
+        let cols = grid[0].len();
         let mut visited_count = 2;
         let mut trail = Vec::new();
         let mut scratch = ConnectivityScratch::new(grid);
+        let mut visited = vec![false; scratch.masks.len()];
+        visited[scratch.index(start)] = true;
+        visited[scratch.index(first)] = true;
         let mut steps = vec![Step::Visit {
             pos: first,
             prev: start,
@@ -513,12 +519,19 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
                         for &(r, c) in &trail[mark..] {
                             scratch.set_tile((r, c), grid[r][c]);
                         }
+                        debug_assert!(
+                            trail[mark..].iter().all(|&(r, c)| {
+                                scratch.masks[scratch.index((r, c))]
+                                    == grid[r][c].connections()
+                            }),
+                            "connectivity masks out of sync after assignment"
+                        );
                     }
                     visited[next_index] = true;
                     visited_count += 1;
                     if shape.is_some()
                         && !remaining_connected(
-                            visited,
+                            &visited,
                             visited_count,
                             next,
                             start,
@@ -549,6 +562,10 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
                 }
             }
         }
+        debug_assert!(
+            scratch.masks == ConnectivityScratch::new(grid).masks,
+            "connectivity masks out of sync after failed search"
+        );
         false
     }
 
@@ -563,11 +580,7 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
         return false;
     }
 
-    let width = cols + 2;
-    let mut visited = vec![false; (rows + 2) * width];
-    visited[(start.0 + 1) * width + start.1 + 1] = true;
-    visited[(first.0 + 1) * width + first.1 + 1] = true;
-    dfs(first, &mut visited, grid, start, total, rows, cols)
+    dfs(first, grid, start, total)
 }
 
 fn calculate_print_time(grid: &[Vec<Tile>]) -> i64 {
@@ -576,7 +589,7 @@ fn calculate_print_time(grid: &[Vec<Tile>]) -> i64 {
         for (c, tile) in row.iter().enumerate() {
             if *tile != Tile::Obstruction && *tile != Tile::Damaged {
                 let pos_factor = 1 + (r as i64) + 1000 * (c as i64);
-                total += base_time(tile) * pos_factor;
+                total += base_time(*tile) * pos_factor;
             }
         }
     }
@@ -597,7 +610,7 @@ pub fn part_two(input: &str) -> i64 {
     deduce_part1(&mut grid);
 
     // Then fill remaining damaged tiles to form one loop
-    solve_loop(&mut grid);
+    assert!(solve_loop(&mut grid), "failed to form a closed loop");
 
     calculate_print_time(&grid)
 }
