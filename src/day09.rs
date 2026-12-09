@@ -101,6 +101,14 @@ impl Tile {
     fn connects(self, direction: Direction) -> bool {
         self.connections() & direction.bit() != 0
     }
+
+    fn connectivity_mask(self) -> u8 {
+        if self == Self::Damaged {
+            0b1111
+        } else {
+            self.connections()
+        }
+    }
 }
 
 fn base_time(t: Tile) -> i64 {
@@ -122,7 +130,7 @@ fn get_valid_shapes(
     grid: &[Vec<Tile>],
     rows: usize,
     cols: usize,
-) -> impl DoubleEndedIterator<Item = Tile> {
+) -> impl DoubleEndedIterator<Item = Tile> + 'static {
     let mut required = 0;
     let mut forbidden = 0;
     for direction in Direction::ALL {
@@ -166,178 +174,186 @@ fn deduce_part1(grid: &mut [Vec<Tile>]) {
     }
 }
 
-fn propagate_constraints(
-    grid: &mut [Vec<Tile>],
-    trail: &mut Vec<Position>,
-    from: usize,
-) -> bool {
-    let rows = grid.len();
-    let cols = grid[0].len();
-    let mut index = from;
-
-    while index < trail.len() {
-        let (r, c) = trail[index];
-        index += 1;
-        for direction in Direction::ALL {
-            let Some((nr, nc)) = direction.neighbor((r, c), rows, cols)
-            else {
-                continue;
-            };
-            if grid[nr][nc] != Tile::Damaged {
-                continue;
-            }
-
-            let mut valid = get_valid_shapes(nr, nc, grid, rows, cols);
-            match (valid.next(), valid.next()) {
-                (None, _) => return false,
-                (Some(shape), None) => {
-                    grid[nr][nc] = shape;
-                    trail.push((nr, nc));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    true
-}
-
-struct ConnectivityScratch {
+struct Solver<'a> {
+    grid: &'a mut [Vec<Tile>],
+    start: Position,
+    total: usize,
+    rows: usize,
+    cols: usize,
     // The zero-masked border lets flood-fill neighbors use fixed offsets.
     width: usize,
     masks: Vec<u8>,
+    visited: Vec<bool>,
+    visited_count: usize,
     seen: Vec<u32>,
     epoch: u32,
     pending: Vec<usize>,
+    trail: Vec<Position>,
 }
 
-impl ConnectivityScratch {
-    fn new(grid: &[Vec<Tile>]) -> Self {
+impl<'a> Solver<'a> {
+    /// Returns None if tile colors are unbalanced or no known start exists.
+    fn new(grid: &'a mut [Vec<Tile>]) -> Option<Self> {
         debug_assert!(Direction::ALL.iter().enumerate().all(
             |(index, &dir)| {
                 dir as usize == index
                     && dir.opposite() as usize == (index ^ 1)
             }
         ));
-        let width = grid[0].len() + 2;
-        let size = (grid.len() + 2) * width;
-        let mut scratch = Self {
+        let rows = grid.len();
+        let cols = grid[0].len();
+        let mut colors = [0usize; 2];
+        for (r, row) in grid.iter().enumerate() {
+            for (c, tile) in row[..cols].iter().enumerate() {
+                if *tile != Tile::Obstruction {
+                    colors[(r + c) % 2] += 1;
+                }
+            }
+        }
+        if colors[0] != colors[1] {
+            return None;
+        }
+        let start = (0..rows)
+            .flat_map(|r| (0..cols).map(move |c| (r, c)))
+            .find(|&(r, c)| {
+                grid[r][c] != Tile::Obstruction && grid[r][c] != Tile::Damaged
+            })?;
+        let width = cols + 2;
+        let size = (rows + 2) * width;
+        let mut masks = vec![0; size];
+        for (r, row) in grid.iter().enumerate() {
+            for (c, &tile) in row.iter().take(cols).enumerate() {
+                masks[(r + 1) * width + c + 1] = tile.connectivity_mask();
+            }
+        }
+        Some(Self {
+            grid,
+            start,
+            total: colors[0] + colors[1],
+            rows,
+            cols,
             width,
-            masks: vec![0; size],
+            masks,
+            visited: vec![false; size],
+            visited_count: 0,
             seen: vec![0; size],
             epoch: 0,
             pending: Vec::new(),
-        };
-        for (r, row) in grid.iter().enumerate() {
-            for (c, &tile) in row.iter().take(width - 2).enumerate() {
-                scratch.set_tile((r, c), tile);
-            }
-        }
-        scratch
+            trail: Vec::new(),
+        })
     }
 
     fn index(&self, (r, c): Position) -> usize {
         (r + 1) * self.width + c + 1
     }
 
-    fn set_tile(&mut self, pos: Position, tile: Tile) {
+    fn assign(&mut self, pos: Position, shape: Tile) {
+        debug_assert_eq!(self.grid[pos.0][pos.1], Tile::Damaged);
+        debug_assert!(shape != Tile::Damaged && shape != Tile::Obstruction);
         let index = self.index(pos);
-        self.masks[index] = if tile == Tile::Damaged {
-            0b1111
-        } else {
-            tile.connections()
-        };
+        self.grid[pos.0][pos.1] = shape;
+        self.masks[index] = shape.connectivity_mask();
+        self.trail.push(pos);
     }
-}
 
-fn remaining_connected(
-    visited: &[bool],
-    visited_count: usize,
-    current: Position,
-    start: Position,
-    total: usize,
-    scratch: &mut ConnectivityScratch,
-) -> bool {
-    if scratch.epoch == u32::MAX {
-        scratch.seen.fill(0);
-        scratch.epoch = 1;
-    } else {
-        scratch.epoch += 1;
-    }
-    let epoch = scratch.epoch;
-    let current = scratch.index(current);
-    let start = scratch.index(start);
-    scratch.pending.clear();
-    scratch.pending.push(current);
-    scratch.seen[current] = epoch;
-    let mut reached = 0;
-
-    while let Some(index) = scratch.pending.pop() {
-        reached += 1;
-        // The start is the endpoint, not a bridge between remaining regions.
-        if index == start {
-            continue;
+    fn rollback_to(&mut self, mark: usize) {
+        debug_assert!(mark <= self.trail.len());
+        while self.trail.len() > mark {
+            let pos = self.trail.pop().expect("trail length exceeds mark");
+            let index = self.index(pos);
+            self.grid[pos.0][pos.1] = Tile::Damaged;
+            self.masks[index] = Tile::Damaged.connectivity_mask();
         }
+    }
 
-        let neighbors = [
-            index - scratch.width,
-            index + scratch.width,
-            index - 1,
-            index + 1,
-        ];
-        let mask = scratch.masks[index];
-        for (direction, next) in neighbors.into_iter().enumerate() {
-            if mask & (1 << direction) == 0
-                || scratch.seen[next] == epoch
-                || (next != start && visited[next])
-                || scratch.masks[next] & (1 << (direction ^ 1)) == 0
-            {
+    fn visit(&mut self, pos: Position) {
+        let index = self.index(pos);
+        debug_assert!(!self.visited[index]);
+        self.visited[index] = true;
+        self.visited_count += 1;
+    }
+
+    fn unvisit(&mut self, pos: Position) {
+        let index = self.index(pos);
+        debug_assert!(self.visited[index]);
+        self.visited[index] = false;
+        self.visited_count -= 1;
+    }
+
+    fn propagate(&mut self, from: usize) -> bool {
+        let rows = self.rows;
+        let cols = self.cols;
+        let mut index = from;
+        while index < self.trail.len() {
+            let pos = self.trail[index];
+            index += 1;
+            for direction in Direction::ALL {
+                let Some((r, c)) = direction.neighbor(pos, rows, cols) else {
+                    continue;
+                };
+                if self.grid[r][c] != Tile::Damaged {
+                    continue;
+                }
+                let mut valid = get_valid_shapes(r, c, self.grid, rows, cols);
+                match (valid.next(), valid.next()) {
+                    (None, _) => return false,
+                    (Some(shape), None) => self.assign((r, c), shape),
+                    _ => {}
+                }
+            }
+        }
+        true
+    }
+
+    fn remaining_connected(&mut self, current: Position) -> bool {
+        if self.epoch == u32::MAX {
+            self.seen.fill(0);
+            self.epoch = 1;
+        } else {
+            self.epoch += 1;
+        }
+        let epoch = self.epoch;
+        let current = self.index(current);
+        let start = self.index(self.start);
+        self.pending.clear();
+        self.pending.push(current);
+        self.seen[current] = epoch;
+        let mut reached = 0;
+
+        while let Some(index) = self.pending.pop() {
+            reached += 1;
+            // The start is the endpoint, not a bridge between remaining regions.
+            if index == start {
                 continue;
             }
-            scratch.seen[next] = epoch;
-            scratch.pending.push(next);
-        }
-    }
 
-    // The current tile and start are counted in both visited and reached.
-    reached == total - visited_count + 2
-}
-
-/// Part 2: Fill remaining damaged tiles to form a single closed loop using DFS.
-fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
-    let rows = grid.len();
-    let cols = grid[0].len();
-
-    let mut colors = [0usize; 2];
-    for (r, row) in grid.iter().enumerate() {
-        for (c, tile) in row[..cols].iter().enumerate() {
-            if *tile != Tile::Obstruction {
-                colors[(r + c) % 2] += 1;
+            let neighbors = [
+                index - self.width,
+                index + self.width,
+                index - 1,
+                index + 1,
+            ];
+            let mask = self.masks[index];
+            for (direction, next) in neighbors.into_iter().enumerate() {
+                if mask & (1 << direction) == 0
+                    || self.seen[next] == epoch
+                    || (next != start && self.visited[next])
+                    || self.masks[next] & (1 << (direction ^ 1)) == 0
+                {
+                    continue;
+                }
+                self.seen[next] = epoch;
+                self.pending.push(next);
             }
         }
+
+        // The current tile and start are counted in both visited and reached.
+        reached == self.total - self.visited_count + 2
     }
-    if colors[0] != colors[1] {
-        return false;
-    }
-    let total = colors[0] + colors[1];
-
-    // Find start: first known trace tile
-    let start = (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c))).find(
-        |&(r, c)| {
-            grid[r][c] != Tile::Obstruction && grid[r][c] != Tile::Damaged
-        },
-    );
-
-    let Some(start) = start else { return false };
-
-    // Get neighbors of a known tile (positions it connects to)
-    fn get_neighbors(
-        pos: Position,
-        grid: &[Vec<Tile>],
-        rows: usize,
-        cols: usize,
-    ) -> [Option<Position>; 2] {
-        let tile = grid[pos.0][pos.1];
+    fn get_neighbors(&self, pos: Position) -> [Option<Position>; 2] {
+        let rows = self.rows;
+        let cols = self.cols;
+        let tile = self.grid[pos.0][pos.1];
         let mut neighbors = [None; 2];
         let mut count = 0;
         for direction in Direction::ALL {
@@ -351,60 +367,37 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
         neighbors
     }
 
-    fn close_loop(
-        pos: Position,
-        prev: Position,
-        start: Position,
-        grid: &mut [Vec<Tile>],
-    ) -> bool {
-        let rows = grid.len();
-        let cols = grid[0].len();
-        if prev == start
-            || !get_neighbors(start, grid, rows, cols).contains(&Some(pos))
+    fn close_loop(&mut self, pos: Position, prev: Position) -> bool {
+        let rows = self.rows;
+        let cols = self.cols;
+        if prev == self.start
+            || !self.get_neighbors(self.start).contains(&Some(pos))
         {
             return false;
         }
 
         let (r, c) = pos;
-        if grid[r][c] == Tile::Damaged {
-            for shape in get_valid_shapes(r, c, grid, rows, cols) {
-                grid[r][c] = shape;
-                let neighbors = get_neighbors(pos, grid, rows, cols);
+        if self.grid[r][c] == Tile::Damaged {
+            let mark = self.trail.len();
+            for shape in get_valid_shapes(r, c, self.grid, rows, cols) {
+                self.assign(pos, shape);
+                let neighbors = self.get_neighbors(pos);
                 if neighbors.contains(&Some(prev))
-                    && neighbors.contains(&Some(start))
+                    && neighbors.contains(&Some(self.start))
                 {
                     return true;
                 }
+                self.rollback_to(mark);
             }
-            grid[r][c] = Tile::Damaged;
             false
         } else {
-            let neighbors = get_neighbors(pos, grid, rows, cols);
+            let neighbors = self.get_neighbors(pos);
             neighbors.contains(&Some(prev))
-                && neighbors.contains(&Some(start))
+                && neighbors.contains(&Some(self.start))
         }
     }
 
-    fn undo_assignments(
-        grid: &mut [Vec<Tile>],
-        trail: &mut Vec<Position>,
-        mark: usize,
-        scratch: &mut ConnectivityScratch,
-    ) {
-        while trail.len() > mark {
-            let pos @ (r, c) =
-                trail.pop().expect("trail length exceeds mark");
-            grid[r][c] = Tile::Damaged;
-            scratch.set_tile(pos, Tile::Damaged);
-        }
-    }
-
-    fn dfs(
-        first: Position,
-        grid: &mut [Vec<Tile>],
-        start: Position,
-        total: usize,
-    ) -> bool {
+    fn search(&mut self, first: Position) -> bool {
         enum Step {
             Visit {
                 pos: Position,
@@ -421,36 +414,30 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
             },
         }
 
-        let rows = grid.len();
-        let cols = grid[0].len();
-        let mut visited_count = 2;
-        let mut trail = Vec::new();
-        let mut scratch = ConnectivityScratch::new(grid);
-        let mut visited = vec![false; scratch.masks.len()];
-        visited[scratch.index(start)] = true;
-        visited[scratch.index(first)] = true;
+        let rows = self.rows;
+        let cols = self.cols;
         let mut steps = vec![Step::Visit {
             pos: first,
-            prev: start,
+            prev: self.start,
         }];
         while let Some(step) = steps.pop() {
             match step {
                 Step::Visit { pos, prev } => {
                     let (r, c) = pos;
-                    if visited_count == total {
-                        if close_loop(pos, prev, start, grid) {
+                    if self.visited_count == self.total {
+                        if self.close_loop(pos, prev) {
                             return true;
                         }
                         continue;
                     }
 
-                    if grid[r][c] != Tile::Damaged {
-                        let neighbors = get_neighbors(pos, grid, rows, cols);
+                    if self.grid[r][c] != Tile::Damaged {
+                        let neighbors = self.get_neighbors(pos);
                         if neighbors.contains(&Some(prev)) {
                             for next in neighbors.into_iter().flatten().rev()
                             {
                                 if next != prev
-                                    && grid[next.0][next.1]
+                                    && self.grid[next.0][next.1]
                                         != Tile::Obstruction
                                 {
                                     steps.push(Step::Try {
@@ -471,7 +458,8 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
                             .expect("previous tile must be adjacent");
 
                         for shape in
-                            get_valid_shapes(r, c, grid, rows, cols).rev()
+                            get_valid_shapes(r, c, self.grid, rows, cols)
+                                .rev()
                         {
                             if !shape.connects(back_dir) {
                                 continue;
@@ -498,55 +486,21 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
                     }
                 }
                 Step::Try { pos, next, shape } => {
-                    let next_index = scratch.index(next);
-                    if visited[next_index] {
+                    if self.visited[self.index(next)] {
                         continue;
                     }
-                    let mark = trail.len();
+                    let mark = self.trail.len();
                     if let Some(shape) = shape {
-                        grid[pos.0][pos.1] = shape;
-                        trail.push(pos);
-                        if !propagate_constraints(grid, &mut trail, mark) {
-                            undo_assignments(
-                                grid,
-                                &mut trail,
-                                mark,
-                                &mut scratch,
-                            );
+                        self.assign(pos, shape);
+                        if !self.propagate(mark) {
+                            self.rollback_to(mark);
                             continue;
                         }
-                        // Keep cached masks in sync with this branch's assignments.
-                        for &(r, c) in &trail[mark..] {
-                            scratch.set_tile((r, c), grid[r][c]);
-                        }
-                        debug_assert!(
-                            trail[mark..].iter().all(|&(r, c)| {
-                                scratch.masks[scratch.index((r, c))]
-                                    == grid[r][c].connections()
-                            }),
-                            "connectivity masks out of sync after assignment"
-                        );
                     }
-                    visited[next_index] = true;
-                    visited_count += 1;
-                    if shape.is_some()
-                        && !remaining_connected(
-                            &visited,
-                            visited_count,
-                            next,
-                            start,
-                            total,
-                            &mut scratch,
-                        )
-                    {
-                        visited[next_index] = false;
-                        visited_count -= 1;
-                        undo_assignments(
-                            grid,
-                            &mut trail,
-                            mark,
-                            &mut scratch,
-                        );
+                    self.visit(next);
+                    if shape.is_some() && !self.remaining_connected(next) {
+                        self.unvisit(next);
+                        self.rollback_to(mark);
                         continue;
                     }
                     steps.push(Step::Undo { next, mark });
@@ -556,31 +510,58 @@ fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
                     });
                 }
                 Step::Undo { next, mark } => {
-                    visited[scratch.index(next)] = false;
-                    visited_count -= 1;
-                    undo_assignments(grid, &mut trail, mark, &mut scratch);
+                    self.unvisit(next);
+                    self.rollback_to(mark);
                 }
             }
         }
-        debug_assert!(
-            scratch.masks == ConnectivityScratch::new(grid).masks,
-            "connectivity masks out of sync after failed search"
-        );
         false
     }
 
-    // Either direction around a loop visits the same tiles.
-    let [Some(first), Some(other)] = get_neighbors(start, grid, rows, cols)
-    else {
-        return false;
-    };
-    if grid[first.0][first.1] == Tile::Obstruction
-        || grid[other.0][other.1] == Tile::Obstruction
-    {
-        return false;
+    fn run(&mut self) -> bool {
+        // Either direction around a loop visits the same tiles.
+        let [Some(first), Some(other)] = self.get_neighbors(self.start)
+        else {
+            return false;
+        };
+        if self.grid[first.0][first.1] == Tile::Obstruction
+            || self.grid[other.0][other.1] == Tile::Obstruction
+        {
+            return false;
+        }
+
+        self.visit(self.start);
+        self.visit(first);
+        let solved = self.search(first);
+        debug_assert!(
+            solved || self.trail.is_empty(),
+            "failed search left assignments in trail"
+        );
+        #[cfg(debug_assertions)]
+        self.check_invariants();
+        solved
     }
 
-    dfs(first, grid, start, total)
+    #[cfg(debug_assertions)]
+    fn check_invariants(&self) {
+        let mut masks = vec![0; self.masks.len()];
+        for (r, row) in self.grid.iter().enumerate() {
+            for (c, &tile) in row.iter().take(self.cols).enumerate() {
+                masks[self.index((r, c))] = tile.connectivity_mask();
+            }
+        }
+        debug_assert!(self.masks == masks, "connectivity masks out of sync");
+        debug_assert_eq!(
+            self.visited_count,
+            self.visited.iter().filter(|&&visited| visited).count(),
+            "visited count out of sync"
+        );
+    }
+}
+
+/// Part 2: Fill remaining damaged tiles to form a single closed loop using DFS.
+fn solve_loop(grid: &mut [Vec<Tile>]) -> bool {
+    Solver::new(grid).is_some_and(|mut solver| solver.run())
 }
 
 fn calculate_print_time(grid: &[Vec<Tile>]) -> i64 {
