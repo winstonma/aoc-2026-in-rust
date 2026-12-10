@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 /// An instruction describing how to locate a place.
 #[derive(Debug)]
@@ -15,8 +15,8 @@ enum Instruction {
 /// (e.g. "KBH is +9,+9 from X" and "KBH is between NB and CTNSRS"),
 /// so keep them all in order. Any malformed or unrecognized line is a hard
 /// error: silently ignoring input is how puzzles go wrong quietly.
-fn parse(input: &str) -> HashMap<String, Vec<Instruction>> {
-    let mut map: HashMap<String, Vec<Instruction>> = HashMap::new();
+fn parse(input: &str) -> FxHashMap<String, Vec<Instruction>> {
+    let mut map: FxHashMap<String, Vec<Instruction>> = FxHashMap::default();
     for line in input.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -65,7 +65,7 @@ fn try_split_coords(s: &str) -> Option<(i32, i32)> {
 /// None if it depends on an unknown location.
 fn eval(
     instruction: &Instruction,
-    known: &HashMap<String, (i32, i32)>,
+    known: &FxHashMap<String, (i32, i32)>,
 ) -> Option<(i32, i32)> {
     match instruction {
         Instruction::Fixed(x, y) => Some((*x, *y)),
@@ -89,11 +89,11 @@ fn eval(
 /// recursion: cycles terminate, deep chains don't blow the stack, and each
 /// name tries all of its instructions (falling through unresolvable ones).
 fn solve_known(
-    map: &HashMap<String, Vec<Instruction>>,
-) -> HashMap<String, (i32, i32)> {
-    let mut known: HashMap<String, (i32, i32)> = HashMap::new();
+    map: &FxHashMap<String, Vec<Instruction>>,
+) -> FxHashMap<String, (i32, i32)> {
+    let mut known: FxHashMap<String, (i32, i32)> = FxHashMap::default();
     loop {
-        // Evaluate against a snapshot so the result can't depend on HashMap
+        // Evaluate against a snapshot so the result can't depend on hash map
         // iteration order: each name's outcome depends only on the previous
         // pass, making repeated runs reproducible.
         let found: Vec<(String, (i32, i32))> = map
@@ -147,16 +147,16 @@ struct System {
 
 /// Parse instructions into indexed equations. Coefficients may repeat a
 /// variable (e.g. "Z is between A and A"); merging happens in `build_system`.
-fn collect_equations(input: &str) -> (HashMap<String, usize>, Vec<Equation>) {
+fn collect_equations(input: &str) -> (FxHashMap<String, usize>, Vec<Equation>) {
     let map = parse(input);
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut index: FxHashMap<String, usize> = FxHashMap::default();
     let mut rows: Vec<Equation> = Vec::new();
 
-    // Deterministic variable numbering: sorted names, not HashMap order.
+    // Deterministic variable numbering: sorted names, not hash map order.
     let mut names: Vec<&String> = map.keys().collect();
     names.sort();
 
-    let var = |name: &str, index: &mut HashMap<String, usize>| -> usize {
+    let var = |name: &str, index: &mut FxHashMap<String, usize>| -> usize {
         let next = index.len();
         *index.entry(name.to_string()).or_insert(next)
     };
@@ -229,7 +229,7 @@ fn build_system(input: &str) -> System {
     let in_component = component(&raw, index.len(), xi);
 
     // Remap component variables to a compact range.
-    let mut remap: HashMap<usize, usize> = HashMap::new();
+    let mut remap: FxHashMap<usize, usize> = FxHashMap::default();
     for (v, &inc) in in_component.iter().enumerate() {
         if inc {
             remap.insert(v, remap.len());

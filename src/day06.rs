@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::collections::hash_map::Entry;
 
 /// A parsed adjacency list. Neighbors are stored in a `BTreeSet` so that
@@ -26,8 +27,8 @@ fn parse_adjacency(input: &str) -> Adjacency {
 }
 
 /// Breadth-first search returning the graph distance from `src` to every node.
-fn bfs(adj: &Adjacency, src: i32) -> HashMap<i32, i32> {
-    let mut dist = HashMap::new();
+fn bfs(adj: &Adjacency, src: i32) -> FxHashMap<i32, i32> {
+    let mut dist = FxHashMap::default();
     dist.insert(src, 0);
     let mut queue = VecDeque::from([src]);
     while let Some(u) = queue.pop_front() {
@@ -62,7 +63,7 @@ fn bfs(adj: &Adjacency, src: i32) -> HashMap<i32, i32> {
 /// For a valid full grid both numerators are non-negative and even, so we
 /// assert that parity rather than flooring (which would silently hide errors).
 /// This is order-independent, needs no backtracking, and runs in O(V + E).
-fn reconstruct_grid(input: &str) -> HashMap<i32, (i32, i32)> {
+fn reconstruct_grid(input: &str) -> FxHashMap<i32, (i32, i32)> {
     let adj = parse_adjacency(input);
 
     // Corners are the degree-2 nodes.
@@ -100,7 +101,7 @@ fn reconstruct_grid(input: &str) -> HashMap<i32, (i32, i32)> {
     let db = bfs(&adj, b);
     let w = da[&b]; // columns minus one
 
-    let mut coords = HashMap::with_capacity(adj.len());
+    let mut coords = FxHashMap::with_capacity_and_hasher(adj.len(), FxBuildHasher);
     for &id in adj.keys() {
         let num_col = da[&id] - db[&id] + w;
         let num_row = da[&id] + db[&id] - w;

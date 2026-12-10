@@ -1,3 +1,5 @@
+use rustc_hash::FxHashSet;
+
 // Parse one button like `[9]`, `[*9]`, `[/2]`, `[1->9]`, `[oct]`, `[bksp]`.
 #[derive(Clone, Copy, Debug)]
 enum Button {
@@ -145,7 +147,7 @@ fn apply(button: Button, value: i64) -> i64 {
 
 fn reachable(buttons: &[Button]) -> i64 {
     // BFS/DFS over states with at most 3 presses.
-    let mut reached = std::collections::HashSet::new();
+    let mut reached = FxHashSet::default();
     reached.insert(0i64);
     // frontier: (value, presses_used)
     let mut frontier: Vec<i64> = vec![0];

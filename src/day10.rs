@@ -1,5 +1,5 @@
 use rustc_hash::FxHashMap;
-use std::collections::{hash_map::Entry, HashMap, VecDeque};
+use std::collections::{hash_map::Entry, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 struct Point {
@@ -67,8 +67,8 @@ fn walkable_neighbors(grid: &[Vec<char>], p: Point) -> impl Iterator<Item = Poin
 }
 
 /// BFS from a single source, returning distances to all reachable cells.
-fn bfs_single(grid: &[Vec<char>], start: Point) -> HashMap<Point, usize> {
-    let mut dist = HashMap::new();
+fn bfs_single(grid: &[Vec<char>], start: Point) -> FxHashMap<Point, usize> {
+    let mut dist = FxHashMap::default();
     let mut queue = VecDeque::new();
     dist.insert(start, 0);
     queue.push_back((start, 0));

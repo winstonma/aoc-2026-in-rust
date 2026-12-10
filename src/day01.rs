@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 /// Product of the three IDs ranked first by frequency (descending if
 /// `most_common`, ascending otherwise), with ties broken by ascending ID.
 fn product_of_top3(input: &str, most_common: bool) -> i64 {
-    let mut counts: HashMap<i64, u32> = HashMap::with_capacity(input.len() / 8);
+    let mut counts: FxHashMap<i64, u32> =
+        FxHashMap::with_capacity_and_hasher(input.len() / 8, FxBuildHasher);
     for line in input.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let id: i64 = line.parse().expect("invalid ID");
         *counts.entry(id).or_default() += 1;
