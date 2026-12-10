@@ -1,5 +1,5 @@
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use rustc_hash::FxHashMap;
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 struct Point {
@@ -75,7 +75,7 @@ fn bfs_single(grid: &[Vec<char>], start: Point) -> HashMap<Point, usize> {
 
     while let Some((pt, d)) = queue.pop_front() {
         for np in walkable_neighbors(grid, pt) {
-            if let std::collections::hash_map::Entry::Vacant(e) = dist.entry(np) {
+            if let Entry::Vacant(e) = dist.entry(np) {
                 e.insert(d + 1);
                 queue.push_back((np, d + 1));
             }
@@ -92,12 +92,8 @@ fn multiply_region_costs(
 ) -> Option<i64> {
     let mut product = 1i64;
     for region in regions {
-        match solver(region) {
-            Some(v) => {
-                product = product.checked_mul(v as i64)?;
-            }
-            None => return None,
-        }
+        let v = solver(region)?;
+        product = product.checked_mul(v as i64)?;
     }
     Some(product)
 }
@@ -309,33 +305,6 @@ impl FlatGrid {
     }
 }
 
-/// A* state. The padded `[u16; MAX_ROBOTS]` serves directly as the
-/// HashMap key (Hash + Eq + Copy), avoiding any heap allocation.
-#[derive(Clone, Eq, PartialEq)]
-struct AstState {
-    f: u32,
-    g: u32,
-    /// Sorted cell indices in `positions[..n]`; rest are u16::MAX.
-    positions: [u16; MAX_ROBOTS],
-}
-
-/// Ord compares by f first (for the min-heap via Reverse), then by larger g
-/// on ties — this prefers deeper states, which reduces heap churn.
-impl Ord for AstState {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.f
-            .cmp(&other.f)
-            .then(other.g.cmp(&self.g))
-            .then(self.positions.cmp(&other.positions))
-    }
-}
-
-impl PartialOrd for AstState {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
 fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
     let robots = find_points(grid, '@');
     let shelters = find_points(grid, 'S');
@@ -373,25 +342,32 @@ fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
     let init_key = pack(&initial_cells);
     let h0 = fg.heuristic(&initial_cells) as u32;
 
-    let mut open = BinaryHeap::new();
-    open.push(Reverse(AstState { f: h0, g: 0, positions: init_key }));
+    // The max-distance heuristic is consistent, so f never decreases.
+    let mut open = vec![Vec::new(); h0 as usize + 1];
+    open[h0 as usize].push((init_key, 0));
+    let mut f_cur = h0 as usize;
 
-    // Use the padded array directly as key — no Vec allocation.
-    let mut best_g: HashMap<[u16; MAX_ROBOTS], u32> = HashMap::new();
+    let mut best_g: FxHashMap<[u16; MAX_ROBOTS], u32> = FxHashMap::default();
     best_g.insert(init_key, 0);
 
-    while let Some(Reverse(cur)) = open.pop() {
-        let cur_cells = &cur.positions[..n];
-
-        if fg.all_in_shelters(cur_cells) {
-            return Some(cur.g as usize);
+    loop {
+        while f_cur < open.len() && open[f_cur].is_empty() {
+            f_cur += 1;
+        }
+        if f_cur == open.len() {
+            return None;
         }
 
+        let (positions, g) = open[f_cur].pop().unwrap();
+
         // Skip stale entries.
-        if let Some(&bg) = best_g.get(&cur.positions) {
-            if bg < cur.g {
-                continue;
-            }
+        if best_g.get(&positions).is_some_and(|&bg| bg < g) {
+            continue;
+        }
+
+        let cur_cells = &positions[..n];
+        if fg.all_in_shelters(cur_cells) {
+            return Some(g as usize);
         }
 
         for dir_idx in 0..4 {
@@ -406,23 +382,34 @@ fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
             if next[..n].windows(2).any(|w| w[0] == w[1]) {
                 continue;
             }
+            if next == positions {
+                continue;
+            }
 
-            let g = cur.g + 1;
+            let next_g = g + 1;
 
             // Prune: dominated by a better path.
-            if let Some(&bg) = best_g.get(&next) {
-                if bg <= g {
-                    continue;
+            match best_g.entry(next) {
+                Entry::Occupied(mut entry) => {
+                    if *entry.get() <= next_g {
+                        continue;
+                    }
+                    entry.insert(next_g);
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(next_g);
                 }
             }
-            best_g.insert(next, g);
 
             let h = fg.heuristic(&next[..n]) as u32;
-            open.push(Reverse(AstState { f: g + h, g, positions: next }));
+            let f = (next_g + h) as usize;
+            debug_assert!(f >= f_cur, "A* heuristic must be consistent");
+            if f >= open.len() {
+                open.resize_with(f + 1, Vec::new);
+            }
+            open[f].push((next, next_g));
         }
     }
-
-    None
 }
 
 /// Multiply the minimum instructions for each region.

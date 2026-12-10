@@ -19,6 +19,9 @@ name = "aoc"
 path = "src/lib.rs"
 doctest = false
 
+[dependencies]
+rustc-hash = "2"
+
 [[bin]]
 name = "aoc"
 path = "src/main.rs"
