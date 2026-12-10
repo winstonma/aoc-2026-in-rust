@@ -7,16 +7,26 @@ struct Point {
     y: usize,
 }
 
+/// Sentinel for "unreachable" in the cost matrix — small enough that
+/// summing a handful of them won't overflow i64 potentials.
+const UNREACHABLE: usize = 1_000_000_000;
+
 fn parse_regions(input: &str) -> Vec<Vec<Vec<char>>> {
-    input
-        .split("\n\n")
-        .map(|region| {
-            region
-                .lines()
-                .map(|line| line.chars().collect())
-                .collect()
-        })
-        .collect()
+    let mut regions = vec![];
+    let mut cur: Vec<Vec<char>> = vec![];
+    for line in input.lines() {
+        if line.trim().is_empty() {
+            if !cur.is_empty() {
+                regions.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(line.chars().collect());
+        }
+    }
+    if !cur.is_empty() {
+        regions.push(cur);
+    }
+    regions
 }
 
 fn find_points(grid: &[Vec<char>], target: char) -> Vec<Point> {
@@ -35,7 +45,7 @@ fn is_walkable(ch: char) -> bool {
     ch == '.' || ch == 'S' || ch == '@'
 }
 
-/// Direction offsets in (dx, dy), indexed 0=Up, 1=Down, 2=Left, 3=Right.
+/// Direction offsets (dx, dy), indexed 0=Up, 1=Down, 2=Left, 3=Right.
 const DIR_DX: [i64; 4] = [0, 0, -1, 1];
 const DIR_DY: [i64; 4] = [-1, 1, 0, 0];
 
@@ -75,12 +85,28 @@ fn bfs_single(grid: &[Vec<char>], start: Point) -> HashMap<Point, usize> {
     dist
 }
 
-/// Minimum-cost assignment via the Hungarian algorithm.
+/// Multiply region costs, returning None on overflow or infeasibility.
+fn multiply_region_costs(
+    regions: &[Vec<Vec<char>>],
+    solver: fn(&[Vec<char>]) -> Option<usize>,
+) -> Option<i64> {
+    let mut product = 1i64;
+    for region in regions {
+        match solver(region) {
+            Some(v) => {
+                product = product.checked_mul(v as i64)?;
+            }
+            None => return None,
+        }
+    }
+    Some(product)
+}
+
+/// Minimum-cost assignment via the Hungarian algorithm (square matrix).
 fn solve_assignment(cost_matrix: &[Vec<usize>]) -> usize {
     let n = cost_matrix.len();
-    if n == 0 {
-        return 0;
-    }
+    assert!(n > 0);
+    assert!(cost_matrix.iter().all(|row| row.len() == n), "Hungarian requires a square matrix");
 
     let mut u = vec![0i64; n + 1];
     let mut v = vec![0i64; n + 1];
@@ -143,11 +169,14 @@ fn solve_assignment(cost_matrix: &[Vec<usize>]) -> usize {
 
 // ---- Part One: independent shortest paths + assignment ----
 
-fn solve_region(grid: &[Vec<char>]) -> usize {
+fn solve_region(grid: &[Vec<char>]) -> Option<usize> {
     let robots = find_points(grid, '@');
     let shelters = find_points(grid, 'S');
-    if robots.is_empty() || shelters.is_empty() {
-        return 0;
+    if robots.is_empty() {
+        return Some(0);
+    }
+    if shelters.is_empty() || robots.len() > shelters.len() {
+        return None;
     }
 
     let cost_matrix: Vec<Vec<usize>> = robots
@@ -156,32 +185,42 @@ fn solve_region(grid: &[Vec<char>]) -> usize {
             let dist = bfs_single(grid, robot);
             shelters
                 .iter()
-                .map(|s| dist.get(s).copied().unwrap_or(usize::MAX / 2))
+                .map(|s| dist.get(s).copied().unwrap_or(UNREACHABLE))
                 .collect()
         })
         .collect();
 
-    solve_assignment(&cost_matrix)
+    let result = solve_assignment(&cost_matrix);
+    if result >= UNREACHABLE {
+        None // no valid assignment exists
+    } else {
+        Some(result)
+    }
 }
 
 // ---- Part Two: broadcast mode with A* search ----
 
+/// Maximum number of robots supported by the fixed-size state array.
+const MAX_ROBOTS: usize = 16;
+
 /// Flat grid representation for fast lookups in the A* hot loop.
 struct FlatGrid {
     width: usize,
-    /// dist_to_shelter[y * width + x] — precomputed multi-source BFS (u16::MAX = unreachable)
+    /// dist_to_shelter[y * width + x] (u16::MAX = unreachable)
     dist_to_shelter: Vec<u16>,
     /// is_shelter[y * width + x]
     is_shelter: Vec<bool>,
-    /// neighbor_dirs[cell_idx * 4 + di] = 1 if direction `di` is walkable from that cell.
-    neighbor_dirs: Vec<u8>,
+    /// next_cell[cell_idx * 4 + di] = neighbor cell index, or u16::MAX if blocked.
+    next_cell: Vec<u16>,
 }
 
 impl FlatGrid {
     fn new(grid: &[Vec<char>], shelters: &[Point]) -> Self {
         let height = grid.len();
         let width = grid[0].len();
+        assert!(grid.iter().all(|r| r.len() == width), "ragged grid not supported");
         let len = height * width;
+        assert!(len <= u16::MAX as usize, "grid too large for u16 cell indices");
 
         let mut walkable = vec![false; len];
         let mut is_shelter = vec![false; len];
@@ -197,8 +236,8 @@ impl FlatGrid {
             }
         }
 
-        // Precompute which directions are walkable from each cell
-        let mut neighbor_dirs = vec![0u8; len * 4];
+        // Precompute neighbor cell indices: next_cell[cell * 4 + di].
+        let mut next_cell = vec![u16::MAX; len * 4];
         for idx in 0..len {
             if !walkable[idx] {
                 continue;
@@ -208,16 +247,16 @@ impl FlatGrid {
             for di in 0..4 {
                 let nx = x as i64 + DIR_DX[di];
                 let ny = y as i64 + DIR_DY[di];
-                if nx >= 0 && ny >= 0 {
+                if nx >= 0 && ny >= 0 && (nx as usize) < width && (ny as usize) < height {
                     let nidx = ny as usize * width + nx as usize;
                     if walkable[nidx] {
-                        neighbor_dirs[idx * 4 + di] = 1;
+                        next_cell[idx * 4 + di] = nidx as u16;
                     }
                 }
             }
         }
 
-        // Multi-source BFS from shelters using flat array
+        // Multi-source BFS from shelters using flat array.
         let mut dist_to_shelter = vec![u16::MAX; len];
         let mut queue = VecDeque::new();
         for &s in shelters {
@@ -228,37 +267,25 @@ impl FlatGrid {
         while let Some(idx) = queue.pop_front() {
             let d = dist_to_shelter[idx];
             for di in 0..4 {
-                if neighbor_dirs[idx * 4 + di] == 0 {
-                    continue;
-                }
-                let nidx = match di {
-                    0 => idx - width, // Up
-                    1 => idx + width, // Down
-                    2 => idx - 1,     // Left
-                    _ => idx + 1,     // Right
-                };
-                if dist_to_shelter[nidx] == u16::MAX {
-                    dist_to_shelter[nidx] = (d + 1) as u16;
-                    queue.push_back(nidx);
+                let nidx = next_cell[idx * 4 + di];
+                if nidx != u16::MAX && dist_to_shelter[nidx as usize] == u16::MAX {
+                    dist_to_shelter[nidx as usize] = d + 1;
+                    queue.push_back(nidx as usize);
                 }
             }
         }
 
-        Self { width, dist_to_shelter, is_shelter, neighbor_dirs }
+        Self { width, dist_to_shelter, is_shelter, next_cell }
     }
 
     /// Move a robot in direction `dir_idx`. Returns new cell index, or current if blocked.
     #[inline]
-    fn move_robot(&self, cell_idx: usize, dir_idx: usize) -> usize {
-        let base = cell_idx * 4;
-        if self.neighbor_dirs[base + dir_idx] == 0 {
-            return cell_idx;
-        }
-        match dir_idx {
-            0 => cell_idx - self.width,
-            1 => cell_idx + self.width,
-            2 => cell_idx - 1,
-            _ => cell_idx + 1,
+    fn move_robot(&self, cell_idx: usize, dir_idx: usize) -> u16 {
+        let n = self.next_cell[cell_idx * 4 + dir_idx];
+        if n == u16::MAX {
+            cell_idx as u16 // blocked — stay in place
+        } else {
+            n
         }
     }
 
@@ -275,117 +302,139 @@ impl FlatGrid {
     fn all_in_shelters(&self, positions: &[u16]) -> bool {
         positions.iter().all(|&p| self.is_shelter[p as usize])
     }
+
+    /// Check if any robot position is unreachable from shelters.
+    fn has_unreachable(&self, positions: &[u16]) -> bool {
+        positions.iter().any(|&p| self.dist_to_shelter[p as usize] == u16::MAX)
+    }
 }
 
-/// A* state with fixed-size position array to avoid heap allocation.
-#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+/// A* state. The padded `[u16; MAX_ROBOTS]` serves directly as the
+/// HashMap key (Hash + Eq + Copy), avoiding any heap allocation.
+#[derive(Clone, Eq, PartialEq)]
 struct AstState {
     f: u32,
     g: u32,
-    /// Sorted cell indices, packed into a fixed-size array.
-    /// Only the first `n_robots` entries are meaningful; rest are u16::MAX.
-    positions: [u16; 16],
+    /// Sorted cell indices in `positions[..n]`; rest are u16::MAX.
+    positions: [u16; MAX_ROBOTS],
 }
 
-fn solve_region_broadcast(grid: &[Vec<char>]) -> usize {
+/// Ord compares by f first (for the min-heap via Reverse), then by larger g
+/// on ties — this prefers deeper states, which reduces heap churn.
+impl Ord for AstState {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.f
+            .cmp(&other.f)
+            .then(other.g.cmp(&self.g))
+            .then(self.positions.cmp(&other.positions))
+    }
+}
+
+impl PartialOrd for AstState {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
     let robots = find_points(grid, '@');
     let shelters = find_points(grid, 'S');
-    if robots.is_empty() || shelters.is_empty() {
-        return 0;
+    if robots.is_empty() {
+        return Some(0);
+    }
+    if shelters.is_empty() || robots.len() > shelters.len() {
+        return None;
     }
 
     let n = robots.len();
+    assert!(n <= MAX_ROBOTS, "too many robots for fixed-size array");
 
     let fg = FlatGrid::new(grid, &shelters);
     let width = fg.width;
 
-    // Convert robot positions to sorted cell indices
+    // Convert robot positions to sorted cell indices.
     let mut initial_cells: Vec<u16> = robots
         .iter()
         .map(|r| (r.y * width + r.x) as u16)
         .collect();
     initial_cells.sort_unstable();
 
-    let h0 = fg.heuristic(&initial_cells) as u32;
-    let mut open = BinaryHeap::new();
-    open.push(Reverse(AstState { f: h0, g: 0, positions: {
-        let mut p = [u16::MAX; 16];
-        p[..n].copy_from_slice(&initial_cells);
+    // Early exit: if any robot can never reach a shelter, bail immediately.
+    if fg.has_unreachable(&initial_cells) {
+        return None;
+    }
+
+    let pack = |cells: &[u16]| -> [u16; MAX_ROBOTS] {
+        let mut p = [u16::MAX; MAX_ROBOTS];
+        p[..n].copy_from_slice(cells);
         p
-    }}));
+    };
 
-    let mut best_g: HashMap<Vec<u16>, u32> = HashMap::new();
-    best_g.insert(initial_cells, 0);
+    let init_key = pack(&initial_cells);
+    let h0 = fg.heuristic(&initial_cells) as u32;
 
-    // Reusable stack buffer to avoid Vec allocation in the inner loop.
-    let mut buf = [0u16; 16];
+    let mut open = BinaryHeap::new();
+    open.push(Reverse(AstState { f: h0, g: 0, positions: init_key }));
+
+    // Use the padded array directly as key — no Vec allocation.
+    let mut best_g: HashMap<[u16; MAX_ROBOTS], u32> = HashMap::new();
+    best_g.insert(init_key, 0);
 
     while let Some(Reverse(cur)) = open.pop() {
         let cur_cells = &cur.positions[..n];
 
         if fg.all_in_shelters(cur_cells) {
-            return cur.g as usize;
+            return Some(cur.g as usize);
         }
 
-        // Skip stale entries
-        if let Some(&bg) = best_g.get(cur_cells) {
+        // Skip stale entries.
+        if let Some(&bg) = best_g.get(&cur.positions) {
             if bg < cur.g {
                 continue;
             }
         }
 
         for dir_idx in 0..4 {
-            // Fill stack buffer — no heap allocation
-            let sorted = &mut buf[..n];
+            // Build next state directly into a padded array — no Vec, no buf.
+            let mut next = [u16::MAX; MAX_ROBOTS];
             for (i, &p) in cur_cells.iter().enumerate() {
-                sorted[i] = fg.move_robot(p as usize, dir_idx) as u16;
+                next[i] = fg.move_robot(p as usize, dir_idx);
             }
-            sorted.sort_unstable();
+            next[..n].sort_unstable();
 
-            // Prune: collision check
-            if sorted.windows(2).any(|w| w[0] == w[1]) {
+            // Prune: collision check.
+            if next[..n].windows(2).any(|w| w[0] == w[1]) {
                 continue;
             }
 
             let g = cur.g + 1;
 
-            // Prune: dominated by a better path
-            if let Some(&bg) = best_g.get(sorted) {
+            // Prune: dominated by a better path.
+            if let Some(&bg) = best_g.get(&next) {
                 if bg <= g {
                     continue;
                 }
             }
-            best_g.insert(sorted.to_vec(), g);
+            best_g.insert(next, g);
 
-            let h = fg.heuristic(sorted) as u32;
-            let mut positions = [u16::MAX; 16];
-            positions[..n].copy_from_slice(sorted);
-            open.push(Reverse(AstState { f: g + h, g, positions }));
+            let h = fg.heuristic(&next[..n]) as u32;
+            open.push(Reverse(AstState { f: g + h, g, positions: next }));
         }
     }
 
-    usize::MAX
+    None
 }
 
 /// Multiply the minimum instructions for each region.
 pub fn part_one(input: &str) -> i64 {
-    parse_regions(input)
-        .iter()
-        .map(|region| solve_region(region) as i64)
-        .product()
+    let regions = parse_regions(input);
+    multiply_region_costs(&regions, solve_region).unwrap_or(-1)
 }
 
 /// Multiply the minimum broadcast instructions for each region.
 pub fn part_two(input: &str) -> i64 {
-    let results: Option<Vec<i64>> = parse_regions(input)
-        .iter()
-        .map(|region| {
-            let r = solve_region_broadcast(region);
-            (r != usize::MAX).then_some(r as i64)
-        })
-        .collect();
-
-    results.map_or(-1, |v| v.into_iter().product())
+    let regions = parse_regions(input);
+    multiply_region_costs(&regions, solve_region_broadcast).unwrap_or(-1)
 }
 
 #[cfg(test)]
