@@ -175,7 +175,7 @@ fn solve_region(grid: &[Vec<char>]) -> Option<usize> {
     if robots.is_empty() {
         return Some(0);
     }
-    if shelters.is_empty() || robots.len() > shelters.len() {
+    if shelters.is_empty() || robots.len() != shelters.len() {
         return None;
     }
 
@@ -342,7 +342,7 @@ fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
     if robots.is_empty() {
         return Some(0);
     }
-    if shelters.is_empty() || robots.len() > shelters.len() {
+    if shelters.is_empty() || robots.len() != shelters.len() {
         return None;
     }
 
