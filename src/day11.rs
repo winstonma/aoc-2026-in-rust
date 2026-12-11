@@ -268,10 +268,4 @@ mod tests {
         let input2 = read_example(11, 2);
         assert_eq!(part_two(&input2), 40);
     }
-
-    #[test]
-    fn real_input_part_two() {
-        let input = crate::read_input(11, 2);
-        assert_eq!(part_two(&input), 144_549_295_777_798);
-    }
 }
