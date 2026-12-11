@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "aoc-2025-in-rust"
+name = "aoc-2026-in-rust"
 version = "0.1.0"
 dependencies = [
  "rustc-hash",
