@@ -10,7 +10,7 @@ pub mod day07;
 pub mod day08;
 pub mod day09;
 pub mod day10;
-// pub mod day11;
+pub mod day11;
 // pub mod day12;
 
 pub fn read_as_string(day: u8, filename: &str, part: u8) -> String {
@@ -35,3 +35,4 @@ pub fn read_input(day: u8, part: u8) -> String {
 pub fn read_example(day: u8, part: u8) -> String {
     read_as_string(day, "example", part)
 }
+
