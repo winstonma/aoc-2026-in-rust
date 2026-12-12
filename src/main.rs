@@ -58,7 +58,7 @@ fn main() {
         puzzle!(day09, "Peaceful Parlor"),
         puzzle!(day10, "Icy Expanse"),
         puzzle!(day11, "Sprawling Warehouse"),
-        // puzzle!(day12, "Christmas Tree Farm"),
+        puzzle!(day12, "Unfathomable Workshop"),
     ];
 
     // Determine the filename based on command-line arguments.
