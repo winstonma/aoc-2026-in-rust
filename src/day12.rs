@@ -1,5 +1,6 @@
+use rustc_hash::FxHashMap;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, VecDeque};
 
 const LEFT: usize = 0;
 const RIGHT: usize = 1;
@@ -68,7 +69,7 @@ fn parse(input: &str) -> Workshop {
         raw.push((name, recursive, floor));
     }
 
-    let mut indices = HashMap::new();
+    let mut indices = FxHashMap::default();
     for (index, (name, _, _)) in raw.iter().enumerate() {
         assert!(
             indices.insert(*name, index).is_none(),
@@ -201,9 +202,9 @@ fn expanded_distances(
     for y in 0..n {
         for x in 0..n {
             let distances = &child_distances[room.children[y * n + x]];
-            for a in 0..4 {
-                for b in 0..a {
-                    if distances[a][b] != INF {
+            for (a, row) in distances.iter().enumerate() {
+                for (b, &distance) in row.iter().enumerate().take(a) {
+                    if distance != INF {
                         unite(
                             &mut parent,
                             node(x, y, a, n),
@@ -237,7 +238,7 @@ fn expanded_distances(
     ];
     // Omitted child boundary doors are isolated. Only central doors can
     // connect children, so noncentral parent doors must remain isolated too.
-    let mut boundary: HashMap<usize, (usize, bool)> = HashMap::new();
+    let mut boundary: FxHashMap<usize, (usize, bool)> = FxHashMap::default();
     for p in 0..n {
         for port in [
             node(0, p, LEFT, n),

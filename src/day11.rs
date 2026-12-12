@@ -37,8 +37,7 @@ fn find_if(line: &[u8]) -> Option<usize> {
 #[inline]
 fn find_dash(line: &[u8], start: usize) -> usize {
     (start..line.len())
-        .filter(|&i| i + 2 < line.len() && &line[i..i+3] == b" - ")
-        .next()
+        .find(|&i| i + 2 < line.len() && &line[i..i+3] == b" - ")
         .unwrap_or(line.len())
 }
 
