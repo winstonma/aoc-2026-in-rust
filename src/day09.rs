@@ -85,7 +85,7 @@ impl Tile {
         Self::J,
     ];
 
-    fn connections(self) -> u8 {
+    const fn connections(self) -> u8 {
         use Direction::{Down, Left, Right, Up};
         match self {
             Self::Obstruction | Self::Damaged => 0,
@@ -96,6 +96,30 @@ impl Tile {
             Self::L => Up.bit() | Right.bit(),
             Self::J => Up.bit() | Left.bit(),
         }
+    }
+
+    const fn shape_table() -> [u8; 256] {
+        let mut table = [0; 256];
+        let mut required = 0;
+        while required < 16 {
+            let mut forbidden = 0;
+            while forbidden < 16 {
+                let mut i = 0;
+                while i < Tile::SHAPES.len() {
+                    let connections = Tile::SHAPES[i].connections();
+                    if connections & required == required
+                        && connections & forbidden == 0
+                    {
+                        table[((required << 4) | forbidden) as usize] |=
+                            1 << i;
+                    }
+                    i += 1;
+                }
+                forbidden += 1;
+            }
+            required += 1;
+        }
+        table
     }
 
     fn connects(self, direction: Direction) -> bool {
@@ -110,6 +134,8 @@ impl Tile {
         }
     }
 }
+
+static SHAPE_TABLE: [u8; 256] = Tile::shape_table();
 
 fn base_time(t: Tile) -> i64 {
     match t {
@@ -280,29 +306,83 @@ impl<'a> Solver<'a> {
         self.visited_count -= 1;
     }
 
+    fn fitting_shapes(&self, index: usize) -> u8 {
+        let mut required = 0u8;
+        let mut forbidden = 0u8;
+        let neighbors =
+            [index - self.width, index + self.width, index - 1, index + 1];
+        for (direction, next) in neighbors.into_iter().enumerate() {
+            let mask = self.masks[next];
+            if mask == 0b1111 {
+                continue;
+            }
+            if mask & (1 << (direction ^ 1)) != 0 {
+                required |= 1 << direction;
+            } else {
+                forbidden |= 1 << direction;
+            }
+        }
+        SHAPE_TABLE[(required << 4 | forbidden) as usize]
+    }
+
     fn propagate(&mut self, from: usize) -> bool {
-        let rows = self.rows;
-        let cols = self.cols;
         let mut index = from;
         while index < self.trail.len() {
-            let pos = self.trail[index];
+            let centre = self.index(self.trail[index]);
             index += 1;
-            for direction in Direction::ALL {
-                let Some((r, c)) = direction.neighbor(pos, rows, cols) else {
-                    continue;
-                };
-                if self.grid[r][c] != Tile::Damaged {
+            for next in [
+                centre - self.width,
+                centre + self.width,
+                centre - 1,
+                centre + 1,
+            ] {
+                if self.masks[next] != 0b1111 {
                     continue;
                 }
-                let mut valid = get_valid_shapes(r, c, self.grid, rows, cols);
-                match (valid.next(), valid.next()) {
-                    (None, _) => return false,
-                    (Some(shape), None) => self.assign((r, c), shape),
+                let valid = self.fitting_shapes(next);
+                match valid.count_ones() {
+                    0 => return false,
+                    1 => self.assign(
+                        (next / self.width - 1, next % self.width - 1),
+                        Tile::SHAPES[valid.trailing_zeros() as usize],
+                    ),
                     _ => {}
                 }
             }
         }
         true
+    }
+
+    fn dead_end_near(&self, head: usize, prev: usize) -> bool {
+        let start = self.index(self.start);
+        for centre in [head, prev] {
+            for u in [
+                centre - self.width,
+                centre + self.width,
+                centre - 1,
+                centre + 1,
+            ] {
+                let mask = self.masks[u];
+                if mask == 0 || self.visited[u] {
+                    continue;
+                }
+                let neighbors =
+                    [u - self.width, u + self.width, u - 1, u + 1];
+                let usable = neighbors
+                    .into_iter()
+                    .enumerate()
+                    .filter(|&(direction, v)| {
+                        mask & (1 << direction) != 0
+                            && self.masks[v] & (1 << (direction ^ 1)) != 0
+                            && (!self.visited[v] || v == head || v == start)
+                    })
+                    .count();
+                if usable < 2 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn remaining_connected(&mut self, current: Position) -> bool {
@@ -457,9 +537,14 @@ impl<'a> Solver<'a> {
                             })
                             .expect("previous tile must be adjacent");
 
-                        for shape in
-                            get_valid_shapes(r, c, self.grid, rows, cols)
-                                .rev()
+                        let valid = self.fitting_shapes(self.index(pos));
+                        for shape in Tile::SHAPES
+                            .into_iter()
+                            .enumerate()
+                            .rev()
+                            .filter_map(|(i, shape)| {
+                                (valid & (1 << i) != 0).then_some(shape)
+                            })
                         {
                             if !shape.connects(back_dir) {
                                 continue;
@@ -498,7 +583,10 @@ impl<'a> Solver<'a> {
                         }
                     }
                     self.visit(next);
-                    if shape.is_some() && !self.remaining_connected(next) {
+                    if self.dead_end_near(self.index(next), self.index(pos))
+                        || (shape.is_some()
+                            && !self.remaining_connected(next))
+                    {
                         self.unvisit(next);
                         self.rollback_to(mark);
                         continue;
