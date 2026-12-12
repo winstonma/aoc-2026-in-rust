@@ -196,7 +196,7 @@ fn solve_region(grid: &[Vec<char>]) -> Option<usize> {
 
 // ---- Part Two: broadcast mode with A* search ----
 
-/// Maximum number of robots supported by the fixed-size state array.
+/// Maximum number of robots supported by the search.
 const MAX_ROBOTS: usize = 16;
 
 /// Flat grid representation for fast lookups in the A* hot loop.
@@ -204,6 +204,7 @@ struct FlatGrid {
     width: usize,
     /// dist_to_shelter[y * width + x] (u16::MAX = unreachable)
     dist_to_shelter: Vec<u16>,
+    shelter_dist: Vec<Vec<u16>>,
     /// is_shelter[y * width + x]
     is_shelter: Vec<bool>,
     /// next_cell[cell_idx * 4 + di] = neighbor cell index, or u16::MAX if blocked.
@@ -271,7 +272,25 @@ impl FlatGrid {
             }
         }
 
-        Self { width, dist_to_shelter, is_shelter, next_cell }
+        let mut shelter_dist = Vec::with_capacity(shelters.len());
+        for &s in shelters {
+            let mut distances = vec![u16::MAX; len];
+            let start = s.y * width + s.x;
+            distances[start] = 0;
+            queue.push_back(start);
+            while let Some(idx) = queue.pop_front() {
+                for di in 0..4 {
+                    let next = next_cell[idx * 4 + di];
+                    if next != u16::MAX && distances[next as usize] == u16::MAX {
+                        distances[next as usize] = distances[idx] + 1;
+                        queue.push_back(next as usize);
+                    }
+                }
+            }
+            shelter_dist.push(distances);
+        }
+
+        Self { width, dist_to_shelter, shelter_dist, is_shelter, next_cell }
     }
 
     /// Move a robot in direction `dir_idx`. Returns new cell index, or current if blocked.
@@ -292,6 +311,66 @@ impl FlatGrid {
             .map(|&p| self.dist_to_shelter[p as usize] as usize)
             .max()
             .unwrap_or(0)
+    }
+
+    fn bottleneck(&self, positions: &[u16]) -> Option<usize> {
+        fn augment(
+            robot: usize,
+            adj: &[u32],
+            seen: &mut u32,
+            owner: &mut [usize; MAX_ROBOTS],
+        ) -> bool {
+            let mut candidates = adj[robot] & !*seen;
+            while candidates != 0 {
+                let shelter = candidates.trailing_zeros() as usize;
+                candidates &= candidates - 1;
+                if *seen & (1 << shelter) != 0 {
+                    continue;
+                }
+                *seen |= 1 << shelter;
+                if owner[shelter] == usize::MAX || augment(owner[shelter], adj, seen, owner) {
+                    owner[shelter] = robot;
+                    return true;
+                }
+            }
+            false
+        }
+
+        let matches = |limit: usize| {
+            let mut adj = [0u32; MAX_ROBOTS];
+            for (robot, &cell) in positions.iter().enumerate() {
+                for (shelter, distances) in self.shelter_dist.iter().enumerate() {
+                    let distance = distances[cell as usize];
+                    if distance != u16::MAX && distance as usize <= limit {
+                        adj[robot] |= 1 << shelter;
+                    }
+                }
+            }
+            let mut owner = [usize::MAX; MAX_ROBOTS];
+            (0..positions.len()).all(|robot| augment(robot, &adj, &mut 0, &mut owner))
+        };
+
+        let mut lower = self.heuristic(positions);
+        if matches(lower) {
+            return Some(lower);
+        }
+        let mut upper = positions
+            .iter()
+            .flat_map(|&cell| self.shelter_dist.iter().map(move |d| d[cell as usize]))
+            .filter(|&distance| distance != u16::MAX)
+            .max()? as usize;
+        if !matches(upper) {
+            return None;
+        }
+        while lower + 1 < upper {
+            let mid = lower + (upper - lower) / 2;
+            if matches(mid) {
+                upper = mid;
+            } else {
+                lower = mid;
+            }
+        }
+        Some(upper)
     }
 
     #[inline]
@@ -333,21 +412,41 @@ fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
         return None;
     }
 
-    let pack = |cells: &[u16]| -> [u16; MAX_ROBOTS] {
-        let mut p = [u16::MAX; MAX_ROBOTS];
-        p[..n].copy_from_slice(cells);
-        p
-    };
+    // Components do not change as robots move. If each robot can reach only
+    // one shelter, the feasibility check below makes that assignment forced,
+    // so the nearest-shelter bound equals the bottleneck bound.
+    let matching = initial_cells.iter().any(|&cell| {
+        fg.shelter_dist
+            .iter()
+            .filter(|d| d[cell as usize] != u16::MAX)
+            .count()
+            > 1
+    });
+    let h0 = fg.bottleneck(&initial_cells)? as u32;
+    match n {
+        1..=2 => search_broadcast::<2>(&fg, &initial_cells, matching, h0),
+        3..=4 => search_broadcast::<4>(&fg, &initial_cells, matching, h0),
+        5..=8 => search_broadcast::<8>(&fg, &initial_cells, matching, h0),
+        _ => search_broadcast::<MAX_ROBOTS>(&fg, &initial_cells, matching, h0),
+    }
+}
 
-    let init_key = pack(&initial_cells);
-    let h0 = fg.heuristic(&initial_cells) as u32;
+fn search_broadcast<const CAP: usize>(
+    fg: &FlatGrid,
+    initial_cells: &[u16],
+    matching: bool,
+    h0: u32,
+) -> Option<usize> {
+    let n = initial_cells.len();
+    let mut init_key = [u16::MAX; CAP];
+    init_key[..n].copy_from_slice(initial_cells);
 
-    // The max-distance heuristic is consistent, so f never decreases.
+    // The bottleneck heuristic is consistent, so f never decreases.
     let mut open = vec![Vec::new(); h0 as usize + 1];
     open[h0 as usize].push((init_key, 0));
     let mut f_cur = h0 as usize;
 
-    let mut best_g: FxHashMap<[u16; MAX_ROBOTS], u32> = FxHashMap::default();
+    let mut best_g: FxHashMap<[u16; CAP], u32> = FxHashMap::default();
     best_g.insert(init_key, 0);
 
     loop {
@@ -372,7 +471,7 @@ fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
 
         for dir_idx in 0..4 {
             // Build next state directly into a padded array — no Vec, no buf.
-            let mut next = [u16::MAX; MAX_ROBOTS];
+            let mut next = [u16::MAX; CAP];
             for (i, &p) in cur_cells.iter().enumerate() {
                 next[i] = fg.move_robot(p as usize, dir_idx);
             }
@@ -401,7 +500,12 @@ fn solve_region_broadcast(grid: &[Vec<char>]) -> Option<usize> {
                 }
             }
 
-            let h = fg.heuristic(&next[..n]) as u32;
+            let h = if matching {
+                fg.bottleneck(&next[..n])
+                    .expect("shelter reachability changed after a move")
+            } else {
+                fg.heuristic(&next[..n])
+            } as u32;
             let f = (next_g + h) as usize;
             debug_assert!(f >= f_cur, "A* heuristic must be consistent");
             if f >= open.len() {
